@@ -17,12 +17,12 @@
     <form @submit.prevent="submitInit" class="space-y-4">
       <div>
         <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t('username') }}</label>
-        <input v-model="initForm.username" type="text" required minlength="2" placeholder="admin" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-100 dark:focus:ring-sky-900 outline-none transition" />
+        <input v-model="initForm.username" type="text" autocomplete="username" required minlength="2" placeholder="admin" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-100 dark:focus:ring-sky-900 outline-none transition" />
       </div>
       <div>
-        <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t('password') }}</label>
+        <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t('initPassword') }}</label>
         <div class="relative">
-          <input v-model="initForm.password" :type="showInitPwd ? 'text' : 'password'" required minlength="8" :placeholder="t('passwordMin')" class="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-100 dark:focus:ring-sky-900 outline-none transition" />
+          <input v-model="initForm.password" :type="showInitPwd ? 'text' : 'password'" autocomplete="new-password" required minlength="8" :placeholder="t('passwordMin')" class="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-100 dark:focus:ring-sky-900 outline-none transition" />
           <button type="button" @click="showInitPwd = !showInitPwd" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer">
             <EyeOff v-if="showInitPwd" class="w-4 h-4" />
             <Eye v-else class="w-4 h-4" />
@@ -31,7 +31,7 @@
       </div>
       <div>
         <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t('confirmPassword') }}</label>
-        <input v-model="initForm.confirmPassword" :type="showInitPwd ? 'text' : 'password'" required :placeholder="t('confirmPassword')" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-100 dark:focus:ring-sky-900 outline-none transition" />
+        <input v-model="initForm.confirmPassword" :type="showInitPwd ? 'text' : 'password'" autocomplete="new-password" required :placeholder="t('confirmPassword')" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-100 dark:focus:ring-sky-900 outline-none transition" />
       </div>
 
       <p v-if="errorMsg" class="text-xs text-rose-600 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 p-2.5 rounded-lg">{{ errorMsg }}</p>
@@ -55,12 +55,12 @@
     <form @submit.prevent="submitLogin" class="space-y-4">
       <div>
         <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t('username') }}</label>
-        <input v-model="loginForm.username" type="text" required placeholder="admin" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-100 dark:focus:ring-sky-900 outline-none transition" />
+        <input v-model="loginForm.username" type="text" autocomplete="username" required placeholder="admin" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-100 dark:focus:ring-sky-900 outline-none transition" />
       </div>
       <div>
         <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t('password') }}</label>
         <div class="relative">
-          <input v-model="loginForm.password" :type="showLoginPwd ? 'text' : 'password'" required placeholder="••••••••" class="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-100 dark:focus:ring-sky-900 outline-none transition" />
+          <input v-model="loginForm.password" :type="showLoginPwd ? 'text' : 'password'" autocomplete="current-password" required placeholder="••••••••" class="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-100 dark:focus:ring-sky-900 outline-none transition" />
           <button type="button" @click="showLoginPwd = !showLoginPwd" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer">
             <EyeOff v-if="showLoginPwd" class="w-4 h-4" />
             <Eye v-else class="w-4 h-4" />
