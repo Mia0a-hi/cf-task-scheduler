@@ -49,7 +49,8 @@
     3. **Schedule & Config**: Instant client-side Cron preview (with DST awareness), enable/pause toggle, timeout/retry thresholds, per-task notification channels, and **External Webhook Trigger URLs** (`POST/GET /api/trigger/:id`).
 
 - **Security & Secrets Vault**:
-  - Passwords hashed with Web Crypto `PBKDF2-SHA256` (100,000 iterations + per-user random salt, auto-upgrading legacy v1 hashes) and brute-force lockout protection (5 failures lock for 5 minutes).
+  - Passwords hashed with Web Crypto `PBKDF2-SHA256` (100,000 iterations + per-user random salt, auto-upgrading legacy v1 hashes).
+  - **Anti-Lockout Brute-Force Protection**: Per-IP rate limiting + distributed burst cooldown (configurable directly in **Settings -> Account & Password**, with one-click lock clearing), while legitimate admins on other IPs, browsers with an HttpOnly `trusted_device` cookie, or requests supplying a Web-configured Recovery Key / `env.RECOVERY_KEY` can never be DoS-locked out.
   - **HMAC-SHA256 JWT + HttpOnly Cookie** sessions with `token_version` revocation (supports password-change invalidation and one-click "Sign Out All Devices").
   - **AES-256-GCM Global Secrets Vault**: Reference secrets safely via `{{SECRET.KEY}}`; runtime logs and step traces automatically redact configured secrets and dynamically extracted session tokens/cookies.
   - Outbound SSRF protection blocking loopback, private RFC1918 ranges, obfuscated IP encodings, and cloud metadata endpoints across HTTP requests, sandbox `fetch`, and webhook notifications.
@@ -192,7 +193,8 @@ For task configuration guides and custom module instructions, see [examples/READ
     3. **调度与配置**：本地即时预览 Cron 触发时间（支持夏令时）、任务启用开关、超时/重试阈值、任务级通知渠道以及 **外部 Webhook 入站触发器 (`POST/GET /api/trigger/:id`)**。
 
 - **安全与加密体系 (Security & Secrets Vault)**：
-  - 密码存储采用 Web Crypto API `PBKDF2-SHA256`（100,000 次迭代 + 独立随机盐，自动升级旧版哈希），登录防爆破锁定（5 次失败锁定 5 分钟，过期自动重置计数）。
+  - 密码存储采用 Web Crypto API `PBKDF2-SHA256`（100,000 次迭代 + 独立随机盐，自动升级旧版哈希）。
+  - **防恶意锁死（Anti-Lockout DoS）登录保护**：按客户端 IP 独立限流 + 分布式突发冷却（支持在 **系统设置 -> 账号与安全** 可视化配置阈值与一键清空锁定记录），完全不影响管理员在其他 IP 正常登录；已登录浏览器自动签发 `trusted_device` HttpOnly 凭据，且支持在 Web 端设置 PBKDF2 加密存储的紧急恢复密钥（同时兼容 Wrangler Secret `RECOVERY_KEY`），彻底避免“无限 5 分钟锁定”。
   - 会话采用 **HMAC-SHA256 JWT + HttpOnly Cookie**，支持改密或点击「下线所有设备」后递增 `token_version` 即时作废全端旧会话。
   - **全局加密凭据库 (`AES-256-GCM`)**：通过 `{{SECRET.KEY}}` 安全引用密钥，日志与步骤时间线自动脱敏配置密钥以及步骤运行中动态提取的 Session Token / Cookie。
   - 强化 SSRF 防护，出站请求、JS 沙盒 `fetch` 与 Webhook 推送统一拦截回环地址、内网 IPv4/IPv6 网段、数字/十六进制混淆 IP 与云元数据地址。

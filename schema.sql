@@ -62,6 +62,13 @@ CREATE TABLE IF NOT EXISTS secrets (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS login_rate_limits (
+    ip_hash TEXT PRIMARY KEY,
+    failed_attempts INTEGER DEFAULT 0,
+    locked_until TEXT,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_enabled_next_run ON tasks(enabled, next_run_at);
 CREATE INDEX IF NOT EXISTS idx_task_logs_task_id ON task_logs(task_id);
 CREATE INDEX IF NOT EXISTS idx_task_logs_status ON task_logs(status);

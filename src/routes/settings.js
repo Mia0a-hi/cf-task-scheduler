@@ -5,15 +5,19 @@
 import { getNextCronRun, getNextCronRuns, describeCron } from '../cron.js';
 import { listRegisteredModules } from '../modules/index.js';
 import { TEMPLATES } from '../templates.js';
+import { hashPassword, verifyPassword, computeLegacyClientHash } from '../auth.js';
 import {
   jsonResponse,
   readJsonBody,
   getSystemTimezone,
-  getGlobalNotifyConfig
+  getGlobalNotifyConfig,
+  getLoginPolicy,
+  normalizeLoginPolicy,
+  getWebRecoveryKeyHash
 } from '../http-utils.js';
 import * as db from '../db.js';
 
-export async function handleSettingsRoutes(request, url, database, env) {
+export async function handleSettingsRoutes(request, url, database, env, auth = null) {
   // GET /api/modules
   if (url.pathname === '/api/modules' && request.method === 'GET') {
     return jsonResponse({ modules: listRegisteredModules() });
@@ -62,19 +66,85 @@ export async function handleSettingsRoutes(request, url, database, env) {
 
   // GET /api/settings
   if (url.pathname === '/api/settings' && request.method === 'GET') {
-    const [tz, globalNotify] = await Promise.all([
+    const [tz, globalNotify, loginPolicy, webRecoveryHash, rateLimitStats] = await Promise.all([
       getSystemTimezone(database, env),
-      getGlobalNotifyConfig(database)
+      getGlobalNotifyConfig(database),
+      getLoginPolicy(database),
+      getWebRecoveryKeyHash(database),
+      db.countActiveLoginRateLimits(database)
     ]);
     return jsonResponse({
       timezone: tz,
       retentionDays: parseInt(env.MAX_LOG_RETENTION_DAYS || '30', 10),
       securityStatus: {
         jwtSecretManaged: Boolean(env.JWT_SECRET),
-        encryptionKeyManaged: Boolean(env.ENCRYPTION_KEY)
+        encryptionKeyManaged: Boolean(env.ENCRYPTION_KEY),
+        envRecoveryKeyManaged: Boolean(env.RECOVERY_KEY),
+        webRecoveryKeyConfigured: Boolean(webRecoveryHash)
       },
+      loginPolicy,
+      rateLimitStats,
       globalNotify
     });
+  }
+
+  // POST /api/settings/login-policy
+  if (url.pathname === '/api/settings/login-policy' && request.method === 'POST') {
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
+
+    const loginPolicy = normalizeLoginPolicy(parsed.data);
+    await db.setSetting(database, 'login_policy', JSON.stringify(loginPolicy));
+    return jsonResponse({ success: true, loginPolicy });
+  }
+
+  // POST /api/settings/rate-limits/clear
+  if (url.pathname === '/api/settings/rate-limits/clear' && request.method === 'POST') {
+    await db.clearAllLoginRateLimits(database);
+    return jsonResponse({
+      success: true,
+      rateLimitStats: { activeLockedIps: 0, globalLocked: false }
+    });
+  }
+
+  // POST /api/settings/recovery-key
+  if (url.pathname === '/api/settings/recovery-key' && request.method === 'POST') {
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
+
+    const currentPassword = typeof parsed.data.currentPassword === 'string' ? parsed.data.currentPassword : '';
+    const action = parsed.data.action === 'clear' ? 'clear' : 'set';
+    const recoveryKey = typeof parsed.data.recoveryKey === 'string' ? parsed.data.recoveryKey.trim() : '';
+
+    if (!currentPassword) {
+      return jsonResponse({ error: '请输入当前管理员密码以验证权限' }, 400);
+    }
+
+    const username = auth?.user?.username;
+    const user = username ? await db.getUserByUsername(database, username) : null;
+    if (!user) return jsonResponse({ error: '用户不存在' }, 404);
+
+    let pwdOk = await verifyPassword(currentPassword, user.password_hash);
+    if (!pwdOk) {
+      const legacy = await computeLegacyClientHash(user.username, currentPassword);
+      pwdOk = await verifyPassword(legacy, user.password_hash);
+    }
+    if (!pwdOk) {
+      return jsonResponse({ error: '当前管理员密码验证错误' }, 400);
+    }
+
+    if (action === 'clear') {
+      await db.setSetting(database, 'recovery_key_hash', '');
+      return jsonResponse({ success: true, webRecoveryKeyConfigured: false });
+    }
+
+    if (recoveryKey.length < 12) {
+      return jsonResponse({ error: '紧急恢复密钥长度至少需 12 位字符' }, 400);
+    }
+
+    const hashed = await hashPassword(recoveryKey);
+    await db.setSetting(database, 'recovery_key_hash', hashed);
+    return jsonResponse({ success: true, webRecoveryKeyConfigured: true });
   }
 
   // POST /api/settings/notifications

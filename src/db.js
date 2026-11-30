@@ -96,6 +96,14 @@ export async function initDb(db) {
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       )
     `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS login_rate_limits (
+        ip_hash TEXT PRIMARY KEY,
+        failed_attempts INTEGER DEFAULT 0,
+        locked_until TEXT,
+        updated_at TEXT NOT NULL
+      )
+    `),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_tasks_enabled_next_run ON tasks(enabled, next_run_at)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_task_logs_task_id ON task_logs(task_id)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_task_logs_status ON task_logs(status)`),
@@ -204,6 +212,54 @@ export async function resetLoginFailures(db, userId) {
     SET failed_attempts = 0, locked_until = NULL, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
   `).bind(userId).run();
+}
+
+// Per-IP & Distributed Login Rate Limits
+export async function getLoginRateLimit(db, ipHash) {
+  return await db.prepare('SELECT * FROM login_rate_limits WHERE ip_hash = ?').bind(ipHash).first();
+}
+
+export async function upsertLoginRateLimit(db, ipHash, failedAttempts, lockedUntil) {
+  const nowIso = new Date().toISOString();
+  await db.prepare(`
+    INSERT INTO login_rate_limits (ip_hash, failed_attempts, locked_until, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(ip_hash) DO UPDATE SET
+      failed_attempts = excluded.failed_attempts,
+      locked_until = excluded.locked_until,
+      updated_at = excluded.updated_at
+  `).bind(ipHash, failedAttempts, lockedUntil, nowIso).run();
+}
+
+export async function clearLoginRateLimit(db, ipHash) {
+  await db.prepare('DELETE FROM login_rate_limits WHERE ip_hash = ?').bind(ipHash).run();
+}
+
+export async function clearAllLoginRateLimits(db) {
+  await db.prepare('DELETE FROM login_rate_limits').run();
+}
+
+export async function countActiveLoginRateLimits(db) {
+  const nowIso = new Date().toISOString();
+  const [ipRow, globalRow] = await Promise.all([
+    db.prepare(`
+      SELECT COUNT(*) as cnt FROM login_rate_limits
+      WHERE ip_hash != '__global__' AND locked_until IS NOT NULL AND locked_until > ?
+    `).bind(nowIso).first(),
+    db.prepare(`
+      SELECT locked_until FROM login_rate_limits WHERE ip_hash = '__global__'
+    `).first()
+  ]);
+  const globalLocked = Boolean(globalRow?.locked_until && globalRow.locked_until > nowIso);
+  return {
+    activeLockedIps: ipRow ? Number(ipRow.cnt || 0) : 0,
+    globalLocked
+  };
+}
+
+export async function cleanOldLoginRateLimits(db) {
+  const cutoff = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  await db.prepare('DELETE FROM login_rate_limits WHERE updated_at < ?').bind(cutoff).run();
 }
 
 // Secrets (AES-256-GCM encrypted at rest)

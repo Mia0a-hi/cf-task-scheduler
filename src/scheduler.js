@@ -70,9 +70,12 @@ export async function handleScheduledEvent(env) {
     });
   }
 
-  // Clean old logs once per hour to avoid redundant D1 writes on every minute tick
+  // Clean old logs & expired IP rate-limit entries once per hour to save D1 writes
   if (tickTime.getUTCMinutes() === 0) {
     const retentionDays = parseInt(env.MAX_LOG_RETENTION_DAYS || '30', 10);
-    await db.cleanOldLogs(database, retentionDays);
+    await Promise.all([
+      db.cleanOldLogs(database, retentionDays),
+      db.cleanOldLoginRateLimits(database)
+    ]);
   }
 }

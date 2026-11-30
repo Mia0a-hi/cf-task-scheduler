@@ -181,8 +181,136 @@
         </form>
       </div>
 
-      <!-- 4. Security & Password -->
+      <!-- 4. Security, Anti-Lockout Policy & Recovery Key -->
       <div v-else-if="activeSection === 'security'" class="space-y-4">
+        <!-- 4A. Brute-Force & Anti-Lockout Policy -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-2xs space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">{{ t('loginPolicyTitle') }}</h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">{{ t('loginPolicyDesc') }}</p>
+            </div>
+            <div class="flex items-center gap-2 text-xs">
+              <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono">
+                {{ t('activeLockedIpsLabel') }}: {{ store.settingsInfo.value.rateLimitStats?.activeLockedIps || 0 }}
+              </span>
+              <span v-if="store.settingsInfo.value.rateLimitStats?.globalLocked" class="px-2 py-1 rounded-lg bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 font-semibold text-[11px]">
+                Burst Cooldown
+              </span>
+              <button type="button" @click="handleClearRateLimits" :disabled="submitting" class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer">
+                {{ t('clearRateLimitsBtn') }}
+              </button>
+            </div>
+          </div>
+
+          <form @submit.prevent="savePolicyForm" class="space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div class="p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-3">
+                <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer">
+                  <input type="checkbox" v-model="policyForm.ipRateLimitEnabled" class="rounded border-slate-300" />
+                  <span>{{ t('ipRateLimitLabel') }}</span>
+                </label>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">{{ t('ipMaxAttemptsLabel') }}</label>
+                    <input v-model.number="policyForm.ipMaxAttempts" :disabled="!policyForm.ipRateLimitEnabled" type="number" min="3" max="20" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono outline-none disabled:opacity-50" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">{{ t('ipLockMinutesLabel') }}</label>
+                    <input v-model.number="policyForm.ipLockMinutes" :disabled="!policyForm.ipRateLimitEnabled" type="number" min="1" max="60" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono outline-none disabled:opacity-50" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-3">
+                <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer">
+                  <input type="checkbox" v-model="policyForm.globalBurstEnabled" class="rounded border-slate-300" />
+                  <span>{{ t('globalBurstLabel') }}</span>
+                </label>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">{{ t('globalMaxAttemptsLabel') }}</label>
+                    <input v-model.number="policyForm.globalMaxAttempts" :disabled="!policyForm.globalBurstEnabled" type="number" min="10" max="200" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono outline-none disabled:opacity-50" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">{{ t('globalLockMinutesLabel') }}</label>
+                    <input v-model.number="policyForm.globalLockMinutes" :disabled="!policyForm.globalBurstEnabled" type="number" min="1" max="30" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono outline-none disabled:opacity-50" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <button type="submit" :disabled="submitting" class="px-5 py-2 bg-sky-600 hover:bg-sky-700 text-white font-medium text-xs rounded-xl shadow-xs transition cursor-pointer">
+              {{ t('saveLoginPolicy') }}
+            </button>
+          </form>
+        </div>
+
+        <!-- 4B. Emergency Recovery Key -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-2xs space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">{{ t('recoveryKeyTitle') }}</h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">{{ t('recoveryKeyDesc') }}</p>
+            </div>
+            <div class="flex flex-wrap gap-1.5 text-[11px]">
+              <span
+                class="px-2 py-0.5 rounded-full font-semibold border"
+                :class="store.settingsInfo.value.securityStatus?.webRecoveryKeyConfigured
+                  ? 'bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'"
+              >
+                {{ store.settingsInfo.value.securityStatus?.webRecoveryKeyConfigured ? t('recoveryKeyConfigured') : t('recoveryKeyNotConfigured') }}
+              </span>
+              <span v-if="store.settingsInfo.value.securityStatus?.envRecoveryKeyManaged" class="px-2 py-0.5 rounded-full font-semibold bg-sky-50 dark:bg-sky-950 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                {{ t('envRecoveryBound') }}
+              </span>
+            </div>
+          </div>
+
+          <form @submit.prevent="saveRecoveryKeyForm('set')" class="space-y-3 max-w-lg">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t('currentPwdRequired') }}</label>
+              <input v-model="recoveryForm.currentPassword" type="password" required class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:border-sky-500 outline-none" />
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">{{ t('newRecoveryKey') }}</label>
+              <div class="flex gap-2">
+                <div class="relative flex-1">
+                  <input v-model="recoveryForm.recoveryKey" :type="showRecoveryInput ? 'text' : 'password'" minlength="12" placeholder="min 12 chars" class="w-full px-3.5 py-2 pr-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono focus:border-sky-500 outline-none" />
+                  <button type="button" @click="showRecoveryInput = !showRecoveryInput" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer">
+                    <EyeOff v-if="showRecoveryInput" class="w-3.5 h-3.5" />
+                    <Eye v-else class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <button type="button" @click="generateRandomRecoveryKey" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer shrink-0">
+                  {{ t('generateRecoveryKey') }}
+                </button>
+                <button v-if="recoveryForm.recoveryKey" type="button" @click="copyRecoveryValue" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer shrink-0">
+                  {{ t('copyRecoveryKey') }}
+                </button>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+              <button type="submit" :disabled="submitting" class="px-5 py-2 bg-sky-600 hover:bg-sky-700 text-white font-medium text-xs rounded-xl shadow-xs transition cursor-pointer">
+                {{ t('saveRecoveryKey') }}
+              </button>
+              <button
+                v-if="store.settingsInfo.value.securityStatus?.webRecoveryKeyConfigured"
+                type="button"
+                @click="saveRecoveryKeyForm('clear')"
+                :disabled="submitting"
+                class="px-4 py-2 border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 text-rose-700 dark:text-rose-300 font-medium text-xs rounded-xl transition cursor-pointer"
+              >
+                {{ t('clearRecoveryKey') }}
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- 4C. Password & Sessions -->
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-2xs space-y-4">
           <div>
             <h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">{{ t('changePwdTitle') }}</h3>
@@ -326,6 +454,7 @@ const activeSection = ref('secrets');
 const submitting = ref(false);
 const showSecretVal = ref(false);
 const showPwd = ref(false);
+const showRecoveryInput = ref(false);
 const secretValRef = ref(null);
 const deletingSecretKey = ref('');
 const confirmRevokeAllOpen = ref(false);
@@ -333,6 +462,15 @@ const importErrors = ref([]);
 
 const secretForm = ref({ key: '', value: '', description: '' });
 const pwdForm = ref({ oldPassword: '', newPassword: '', confirmPassword: '' });
+const recoveryForm = ref({ currentPassword: '', recoveryKey: '' });
+const policyForm = ref({
+  ipRateLimitEnabled: true,
+  ipMaxAttempts: 5,
+  ipLockMinutes: 5,
+  globalBurstEnabled: true,
+  globalMaxAttempts: 25,
+  globalLockMinutes: 3
+});
 const notifyForm = ref({
   enabled: false,
   type: 'wecom',
@@ -346,6 +484,12 @@ const bothKeysManaged = computed(() => {
   const s = store.settingsInfo.value.securityStatus;
   return Boolean(s?.jwtSecretManaged && s?.encryptionKeyManaged);
 });
+
+watch(() => store.settingsInfo.value.loginPolicy, (lp) => {
+  if (lp) {
+    policyForm.value = { ...lp };
+  }
+}, { immediate: true });
 
 watch(() => store.settingsInfo.value.globalNotify, (gn) => {
   if (gn) {
@@ -525,5 +669,68 @@ async function handleRevokeAll() {
   confirmRevokeAllOpen.value = false;
   await store.logout(true);
   toast.success(t('revokeAllSuccess'));
+}
+
+async function savePolicyForm() {
+  submitting.value = true;
+  try {
+    await store.saveLoginPolicy(policyForm.value);
+    toast.success(t('loginPolicySaved'));
+  } catch (err) {
+    toast.error(err.message);
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function handleClearRateLimits() {
+  submitting.value = true;
+  try {
+    await store.clearLoginRateLimits();
+    toast.success(t('rateLimitsCleared'));
+  } catch (err) {
+    toast.error(err.message);
+  } finally {
+    submitting.value = false;
+  }
+}
+
+function generateRandomRecoveryKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  const generated = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+  recoveryForm.value.recoveryKey = generated;
+  showRecoveryInput.value = true;
+}
+
+function copyRecoveryValue() {
+  if (!recoveryForm.value.recoveryKey) return;
+  navigator.clipboard.writeText(recoveryForm.value.recoveryKey);
+  toast.info(lang.value === 'zh' ? '已复制恢复密钥，请妥善保存' : 'Recovery key copied');
+}
+
+async function saveRecoveryKeyForm(action) {
+  if (!recoveryForm.value.currentPassword) {
+    toast.error(t('currentPwdRequired'));
+    return;
+  }
+  if (action === 'set' && recoveryForm.value.recoveryKey.trim().length < 12) {
+    toast.error(t('newRecoveryKey'));
+    return;
+  }
+  submitting.value = true;
+  try {
+    await store.updateRecoveryKey({
+      currentPassword: recoveryForm.value.currentPassword,
+      action,
+      recoveryKey: recoveryForm.value.recoveryKey.trim()
+    });
+    recoveryForm.value = { currentPassword: '', recoveryKey: '' };
+    showRecoveryInput.value = false;
+    toast.success(action === 'clear' ? t('recoveryKeyCleared') : t('recoveryKeySaved'));
+  } catch (err) {
+    toast.error(err.message);
+  } finally {
+    submitting.value = false;
+  }
 }
 </script>

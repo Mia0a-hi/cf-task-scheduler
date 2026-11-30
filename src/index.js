@@ -66,7 +66,7 @@ export default {
         () => handleProtectedAuthRoutes(request, url, database, env, auth),
         () => handleTaskRoutes(request, url, database, env),
         () => handleLogRoutes(request, url, database),
-        () => handleSettingsRoutes(request, url, database, env),
+        () => handleSettingsRoutes(request, url, database, env, auth),
         () => handleSecretsRoutes(request, url, database, env)
       ];
 

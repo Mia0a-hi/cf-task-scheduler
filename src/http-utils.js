@@ -26,15 +26,19 @@ export function attachSecurityHeaders(response) {
 }
 
 export function jsonResponse(data, status = 200, headers = {}) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      ...BASE_SECURITY_HEADERS,
-      ...headers
-    }
+  const h = new Headers({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...BASE_SECURITY_HEADERS
   });
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === 'set-cookie' && Array.isArray(v)) {
+      for (const cookieVal of v) h.append('Set-Cookie', cookieVal);
+    } else if (v !== undefined && v !== null) {
+      h.set(k, String(v));
+    }
+  }
+  return new Response(JSON.stringify(data), { status, headers: h });
 }
 
 export async function readJsonBody(request) {
@@ -49,29 +53,48 @@ export async function readJsonBody(request) {
   }
 }
 
-function extractToken(request) {
-  const authHeader = request.headers.get('Authorization');
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    return authHeader.slice(7).trim();
-  }
+export function extractCookie(request, cookieName) {
   const cookieHeader = request.headers.get('Cookie');
-  if (cookieHeader) {
-    const parts = cookieHeader.split(';');
-    for (const part of parts) {
-      const [name, ...rest] = part.trim().split('=');
-      if (name === 'session_token') {
-        return rest.join('=').trim();
-      }
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const [name, ...rest] = part.trim().split('=');
+    if (name === cookieName) {
+      return rest.join('=').trim();
     }
   }
   return null;
 }
 
-export function buildSessionCookie(request, token, maxAge = 604800) {
+function extractToken(request) {
+  const authHeader = request.headers.get('Authorization');
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  return extractCookie(request, 'session_token');
+}
+
+export function buildCookie(request, name, value, maxAge = 604800, path = '/') {
   const url = new URL(request.url);
   const isHttps = url.protocol === 'https:' || request.headers.get('X-Forwarded-Proto') === 'https';
   const secureAttr = isHttps ? '; Secure' : '';
-  return `session_token=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secureAttr}`;
+  return `${name}=${value}; Path=${path}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secureAttr}`;
+}
+
+export function buildSessionCookie(request, token, maxAge = 604800) {
+  return buildCookie(request, 'session_token', token, maxAge, '/');
+}
+
+export function buildTrustedDeviceCookie(request, token, maxAge = 90 * 24 * 3600) {
+  return buildCookie(request, 'trusted_device', token, maxAge, '/api/auth');
+}
+
+export function getClientIp(request) {
+  const cfIp = request.headers.get('CF-Connecting-IP');
+  if (cfIp) return cfIp.trim();
+  const xff = request.headers.get('X-Forwarded-For');
+  if (xff) return xff.split(',')[0].trim();
+  return 'unknown';
 }
 
 export async function getJwtSecret(database, env) {
@@ -99,6 +122,45 @@ export async function getSecretsMasterKey(database, env) {
 export async function getSystemTimezone(database, env) {
   const tz = await db.getSetting(database, 'timezone');
   return tz || env.TIMEZONE || 'Asia/Shanghai';
+}
+
+export const DEFAULT_LOGIN_POLICY = {
+  ipRateLimitEnabled: true,
+  ipMaxAttempts: 5,
+  ipLockMinutes: 5,
+  globalBurstEnabled: true,
+  globalMaxAttempts: 25,
+  globalLockMinutes: 3
+};
+
+export function normalizeLoginPolicy(input = {}) {
+  const clamp = (val, min, max, fallback) => {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.min(Math.max(min, Math.floor(n)), max) : fallback;
+  };
+  return {
+    ipRateLimitEnabled: input.ipRateLimitEnabled !== false,
+    ipMaxAttempts: clamp(input.ipMaxAttempts, 3, 20, DEFAULT_LOGIN_POLICY.ipMaxAttempts),
+    ipLockMinutes: clamp(input.ipLockMinutes, 1, 60, DEFAULT_LOGIN_POLICY.ipLockMinutes),
+    globalBurstEnabled: input.globalBurstEnabled !== false,
+    globalMaxAttempts: clamp(input.globalMaxAttempts, 10, 200, DEFAULT_LOGIN_POLICY.globalMaxAttempts),
+    globalLockMinutes: clamp(input.globalLockMinutes, 1, 30, DEFAULT_LOGIN_POLICY.globalLockMinutes)
+  };
+}
+
+export async function getLoginPolicy(database) {
+  const raw = await db.getSetting(database, 'login_policy');
+  if (!raw) return { ...DEFAULT_LOGIN_POLICY };
+  try {
+    return normalizeLoginPolicy(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_LOGIN_POLICY };
+  }
+}
+
+export async function getWebRecoveryKeyHash(database) {
+  const val = await db.getSetting(database, 'recovery_key_hash');
+  return val || '';
 }
 
 export async function getGlobalNotifyConfig(database) {

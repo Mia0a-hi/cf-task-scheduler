@@ -22,7 +22,21 @@ const secrets = ref([]);
 const settingsInfo = ref({
   timezone: timezone.value,
   retentionDays: 30,
-  securityStatus: { jwtSecretManaged: false, encryptionKeyManaged: false },
+  securityStatus: {
+    jwtSecretManaged: false,
+    encryptionKeyManaged: false,
+    envRecoveryKeyManaged: false,
+    webRecoveryKeyConfigured: false
+  },
+  loginPolicy: {
+    ipRateLimitEnabled: true,
+    ipMaxAttempts: 5,
+    ipLockMinutes: 5,
+    globalBurstEnabled: true,
+    globalMaxAttempts: 25,
+    globalLockMinutes: 3
+  },
+  rateLimitStats: { activeLockedIps: 0, globalLocked: false },
   globalNotify: { enabled: false, type: 'wecom', url: '', botToken: '', chatId: '', notifyOnSuccess: false }
 });
 
@@ -154,6 +168,40 @@ export function useAppStore() {
     return res;
   }
 
+  async function saveLoginPolicy(payload) {
+    const res = await apiRequest('/api/settings/login-policy', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    if (res.loginPolicy) {
+      settingsInfo.value = { ...settingsInfo.value, loginPolicy: res.loginPolicy };
+    }
+    return res;
+  }
+
+  async function clearLoginRateLimits() {
+    const res = await apiRequest('/api/settings/rate-limits/clear', { method: 'POST' });
+    if (res.rateLimitStats) {
+      settingsInfo.value = { ...settingsInfo.value, rateLimitStats: res.rateLimitStats };
+    }
+    return res;
+  }
+
+  async function updateRecoveryKey(payload) {
+    const res = await apiRequest('/api/settings/recovery-key', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    settingsInfo.value = {
+      ...settingsInfo.value,
+      securityStatus: {
+        ...settingsInfo.value.securityStatus,
+        webRecoveryKeyConfigured: Boolean(res.webRecoveryKeyConfigured)
+      }
+    };
+    return res;
+  }
+
   async function toggleTask(task) {
     await apiRequest(`/api/tasks/${task.id}/toggle`, { method: 'POST' });
     await loadTasks();
@@ -234,6 +282,9 @@ export function useAppStore() {
     loadSecrets,
     loadSettings,
     saveGlobalNotify,
+    saveLoginPolicy,
+    clearLoginRateLimits,
+    updateRecoveryKey,
     toggleTask,
     cloneTask,
     deleteTask,

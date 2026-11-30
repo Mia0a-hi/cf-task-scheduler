@@ -70,8 +70,20 @@
 
       <p v-if="displayError" class="text-xs text-rose-600 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 p-2.5 rounded-lg">{{ displayError }}</p>
 
-      <button type="submit" :disabled="submitting || lockCountdown > 0" class="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-medium text-sm rounded-xl shadow-md shadow-sky-600/20 transition disabled:opacity-60 cursor-pointer">
-        {{ submitting ? t('loggingIn') : (lockCountdown > 0 ? `${lockCountdown}s` : t('loginSubmit')) }}
+      <div v-if="showRecovery || lockCountdown > 0" class="pt-1">
+        <label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+          {{ lang === 'zh' ? '紧急恢复密钥（可选，对应 Wrangler Secret RECOVERY_KEY）' : 'Emergency Recovery Key (optional, RECOVERY_KEY)' }}
+        </label>
+        <input
+          v-model="loginForm.recoveryKey"
+          type="password"
+          placeholder="RECOVERY_KEY"
+          class="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono focus:border-sky-500 outline-none transition"
+        />
+      </div>
+
+      <button type="submit" :disabled="submitting || (lockCountdown > 0 && !loginForm.recoveryKey.trim())" class="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-medium text-sm rounded-xl shadow-md shadow-sky-600/20 transition disabled:opacity-60 cursor-pointer">
+        {{ submitting ? t('loggingIn') : (lockCountdown > 0 && !loginForm.recoveryKey.trim() ? `${lockCountdown}s` : t('loginSubmit')) }}
       </button>
     </form>
   </div>
@@ -94,10 +106,11 @@ const { lang } = useI18n();
 const submitting = ref(false);
 const errorMsg = ref('');
 const lockCountdown = ref(0);
+const showRecovery = ref(false);
 const showInitPwd = ref(false);
 const showLoginPwd = ref(false);
 const initForm = ref({ username: 'admin', password: '', confirmPassword: '' });
-const loginForm = ref({ username: 'admin', password: '' });
+const loginForm = ref({ username: 'admin', password: '', recoveryKey: '' });
 
 let lockTimer = null;
 
@@ -155,15 +168,18 @@ async function submitLogin() {
       skipAuthRedirect: true,
       body: JSON.stringify({
         username: loginForm.value.username,
-        password: loginForm.value.password
+        password: loginForm.value.password,
+        ...(loginForm.value.recoveryKey.trim() ? { recoveryKey: loginForm.value.recoveryKey.trim() } : {})
       })
     });
     clearInterval(lockTimer);
     lockCountdown.value = 0;
+    showRecovery.value = false;
     emit('authenticated', data);
   } catch (err) {
     errorMsg.value = err.message;
     if (err.status === 429) {
+      showRecovery.value = true;
       const m = err.message.match(/(\d+)/);
       if (m) startCountdown(Number(m[1]));
     }

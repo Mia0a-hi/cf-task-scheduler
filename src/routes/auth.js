@@ -5,6 +5,12 @@
  * - POST /api/auth/login
  * - POST /api/auth/logout
  * - POST /api/auth/password (requires auth)
+ *
+ * Brute-force & Anti-Lockout DoS Protection:
+ * - Rate-limits failures per client IP (5 fails -> 5m lock for THAT IP only)
+ * - Distributed untrusted burst cap (25 fails / 10m across all IPs -> 3m untrusted cooldown)
+ * - Legitimate admins on another IP, carrying a valid `trusted_device` HttpOnly cookie,
+ *   or supplying `env.RECOVERY_KEY` can NEVER be locked out by an attacker ("no infinite 5m DoS").
  */
 
 import {
@@ -12,21 +18,98 @@ import {
   verifyPassword,
   dummyVerifyPassword,
   computeLegacyClientHash,
-  createSessionToken
+  createSessionToken,
+  verifySessionToken
 } from '../auth.js';
 import { getNextCronRun } from '../cron.js';
 import {
   jsonResponse,
   readJsonBody,
+  extractCookie,
   buildSessionCookie,
+  buildTrustedDeviceCookie,
+  getClientIp,
   getJwtSecret,
   getSystemTimezone,
+  getLoginPolicy,
+  getWebRecoveryKeyHash,
   authenticateRequest
 } from '../http-utils.js';
 import * as db from '../db.js';
 
-const MAX_FAILED_ATTEMPTS = 5;
-const LOCK_DURATION_MS = 5 * 60 * 1000;
+const IP_WINDOW_MS = 15 * 60 * 1000;
+const GLOBAL_WINDOW_MS = 10 * 60 * 1000;
+const GLOBAL_BUCKET_KEY = '__global__';
+
+function constantTimeStrEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length === 0 || a.length !== b.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function computeIpHash(ip, secret) {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(`ip-rl:${ip}:${secret}`)
+  );
+  return Array.from(new Uint8Array(digest))
+    .slice(0, 16)
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function getActiveLockRemainingSec(row) {
+  if (!row || !row.locked_until) return 0;
+  const expiry = new Date(row.locked_until).getTime();
+  if (Number.isNaN(expiry) || Date.now() >= expiry) return 0;
+  return Math.ceil((expiry - Date.now()) / 1000);
+}
+
+function computeNextFailState(row, windowMs, maxFails, lockDurationMs) {
+  const now = Date.now();
+  const prevLockExpiry = row?.locked_until ? new Date(row.locked_until).getTime() : NaN;
+  const prevUpdated = row?.updated_at ? new Date(row.updated_at).getTime() : NaN;
+  const lockExpired = !Number.isNaN(prevLockExpiry) && now >= prevLockExpiry;
+  const windowExpired = Number.isNaN(prevUpdated) || (now - prevUpdated) > windowMs;
+
+  const baseFails = (lockExpired || windowExpired) ? 0 : Number(row?.failed_attempts || 0);
+  const nextFails = baseFails + 1;
+  const lockedUntil = nextFails >= maxFails ? new Date(now + lockDurationMs).toISOString() : null;
+  return { nextFails, lockedUntil };
+}
+
+async function hasValidTrustedDevice(request, database, jwtSecret) {
+  const raw = extractCookie(request, 'trusted_device');
+  if (!raw) return false;
+  const payload = await verifySessionToken(raw, jwtSecret);
+  if (!payload || payload.typ !== 'trusted_device' || !payload.sub) return false;
+  const user = await db.getUserById(database, payload.sub);
+  if (!user) return false;
+  return Number(user.token_version || 1) === Number(payload.ver || 1);
+}
+
+async function issueAuthCookies(request, user, jwtSecret) {
+  const ver = Number(user.token_version || 1);
+  const [sessionToken, deviceToken] = await Promise.all([
+    createSessionToken(
+      { sub: user.id, username: user.username, ver, exp: Date.now() + 7 * 24 * 3600 * 1000 },
+      jwtSecret
+    ),
+    createSessionToken(
+      { sub: user.id, typ: 'trusted_device', ver, exp: Date.now() + 90 * 24 * 3600 * 1000 },
+      jwtSecret
+    )
+  ]);
+  return [
+    buildSessionCookie(request, sessionToken),
+    buildTrustedDeviceCookie(request, deviceToken)
+  ];
+}
 
 async function verifyWithLegacyFallback(database, user, password) {
   if (await verifyPassword(password, user.password_hash)) {
@@ -84,7 +167,6 @@ export async function handlePublicAuthRoutes(request, url, database, env) {
     const passwordHash = await hashPassword(password);
     let userId;
     try {
-      // Re-check right before insert to narrow race window
       if ((await db.getUserCount(database)) > 0) {
         return jsonResponse({ error: '系统已完成初始化，禁止重复设置' }, 400);
       }
@@ -97,15 +179,12 @@ export async function handlePublicAuthRoutes(request, url, database, env) {
     await db.seedInitialTasks(database, (cron, date) => getNextCronRun(cron, date, tz));
 
     const jwtSecret = await getJwtSecret(database, env);
-    const sessionToken = await createSessionToken(
-      { sub: userId, username, ver: 1, exp: Date.now() + 7 * 24 * 3600 * 1000 },
-      jwtSecret
-    );
+    const cookies = await issueAuthCookies(request, { id: userId, username, token_version: 1 }, jwtSecret);
 
     return jsonResponse(
       { success: true, user: { id: userId, username }, timezone: tz },
       200,
-      { 'Set-Cookie': buildSessionCookie(request, sessionToken) }
+      { 'Set-Cookie': cookies }
     );
   }
 
@@ -116,69 +195,123 @@ export async function handlePublicAuthRoutes(request, url, database, env) {
 
     const username = typeof parsed.data.username === 'string' ? parsed.data.username.trim() : '';
     const password = typeof parsed.data.password === 'string' ? parsed.data.password : '';
+    const recoveryKey = typeof parsed.data.recoveryKey === 'string' ? parsed.data.recoveryKey.trim() : '';
 
     if (!username || !password) {
       return jsonResponse({ error: '请输入用户名和密码' }, 400);
     }
 
+    const [jwtSecret, policy, webRecoveryHash] = await Promise.all([
+      getJwtSecret(database, env),
+      getLoginPolicy(database),
+      getWebRecoveryKeyHash(database)
+    ]);
+    const clientIp = getClientIp(request);
+    const ipHash = await computeIpHash(clientIp, jwtSecret);
+
+    let hasRecoveryBypass = Boolean(env.RECOVERY_KEY && constantTimeStrEqual(recoveryKey, env.RECOVERY_KEY));
+    if (!hasRecoveryBypass && recoveryKey && webRecoveryHash) {
+      hasRecoveryBypass = await verifyPassword(recoveryKey, webRecoveryHash);
+    }
+    const isTrustedDevice = hasRecoveryBypass || (await hasValidTrustedDevice(request, database, jwtSecret));
+
+    let ipRow = null;
+    let globalRow = null;
+    if (!isTrustedDevice && (policy.ipRateLimitEnabled || policy.globalBurstEnabled)) {
+      [ipRow, globalRow] = await Promise.all([
+        policy.ipRateLimitEnabled ? db.getLoginRateLimit(database, ipHash) : Promise.resolve(null),
+        policy.globalBurstEnabled ? db.getLoginRateLimit(database, GLOBAL_BUCKET_KEY) : Promise.resolve(null)
+      ]);
+
+      if (policy.ipRateLimitEnabled) {
+        const ipRemain = getActiveLockRemainingSec(ipRow);
+        if (ipRemain > 0) {
+          return jsonResponse({
+            error: `当前 IP 登录失败次数过多，请在 ${ipRemain} 秒后重试`,
+            rateLimited: true,
+            retryAfterSec: ipRemain
+          }, 429);
+        }
+      }
+
+      if (policy.globalBurstEnabled) {
+        const globalRemain = getActiveLockRemainingSec(globalRow);
+        if (globalRemain > 0) {
+          return jsonResponse({
+            error: `系统检测到高频异常登录尝试，请在 ${globalRemain} 秒后重试（可信设备或配置 RECOVERY_KEY 可直接登录）`,
+            rateLimited: true,
+            retryAfterSec: globalRemain
+          }, 429);
+        }
+      }
+    }
+
+    const recordUntrustedFailure = async () => {
+      if (isTrustedDevice) return;
+      const tasks = [];
+      if (policy.ipRateLimitEnabled) {
+        const nextIp = computeNextFailState(
+          ipRow,
+          IP_WINDOW_MS,
+          policy.ipMaxAttempts,
+          policy.ipLockMinutes * 60 * 1000
+        );
+        tasks.push(db.upsertLoginRateLimit(database, ipHash, nextIp.nextFails, nextIp.lockedUntil));
+      }
+      if (policy.globalBurstEnabled) {
+        const nextGlobal = computeNextFailState(
+          globalRow,
+          GLOBAL_WINDOW_MS,
+          policy.globalMaxAttempts,
+          policy.globalLockMinutes * 60 * 1000
+        );
+        tasks.push(db.upsertLoginRateLimit(database, GLOBAL_BUCKET_KEY, nextGlobal.nextFails, nextGlobal.lockedUntil));
+      }
+      if (tasks.length > 0) await Promise.all(tasks);
+    };
+
     const user = await db.getUserByUsername(database, username);
     if (!user) {
       await dummyVerifyPassword(password);
+      await recordUntrustedFailure();
       return jsonResponse({ error: '用户名或密码错误' }, 401);
-    }
-
-    let lockExpired = false;
-    if (user.locked_until) {
-      const lockExpiry = new Date(user.locked_until).getTime();
-      if (!Number.isNaN(lockExpiry) && Date.now() < lockExpiry) {
-        const remainSec = Math.ceil((lockExpiry - Date.now()) / 1000);
-        return jsonResponse({ error: `登录失败次数过多，请在 ${remainSec} 秒后重试` }, 429);
-      }
-      lockExpired = true;
     }
 
     const { valid } = await verifyWithLegacyFallback(database, user, password);
     if (!valid) {
-      const priorFails = lockExpired ? 0 : Number(user.failed_attempts || 0);
-      const nextFails = priorFails + 1;
-      const lockedUntil = nextFails >= MAX_FAILED_ATTEMPTS
-        ? new Date(Date.now() + LOCK_DURATION_MS).toISOString()
-        : null;
-      await db.recordLoginFailure(database, user.id, nextFails, lockedUntil);
+      await recordUntrustedFailure();
       return jsonResponse({ error: '用户名或密码错误' }, 401);
     }
 
-    await db.resetLoginFailures(database, user.id);
-    const freshUser = await db.getUserById(database, user.id);
-    const jwtSecret = await getJwtSecret(database, env);
-    const sessionToken = await createSessionToken(
-      {
-        sub: freshUser.id,
-        username: freshUser.username,
-        ver: Number(freshUser.token_version || 1),
-        exp: Date.now() + 7 * 24 * 3600 * 1000
-      },
-      jwtSecret
-    );
+    const resetTasks = [db.resetLoginFailures(database, user.id)];
+    if (!isTrustedDevice) {
+      resetTasks.push(db.clearLoginRateLimit(database, ipHash));
+    }
+    await Promise.all(resetTasks);
 
+    const freshUser = await db.getUserById(database, user.id);
+    const cookies = await issueAuthCookies(request, freshUser, jwtSecret);
     const timezone = await getSystemTimezone(database, env);
+
     return jsonResponse(
       { success: true, user: { id: freshUser.id, username: freshUser.username }, timezone },
       200,
-      { 'Set-Cookie': buildSessionCookie(request, sessionToken) }
+      { 'Set-Cookie': cookies }
     );
   }
 
   // POST /api/auth/logout
   if (url.pathname === '/api/auth/logout' && request.method === 'POST') {
+    const clearCookies = [buildSessionCookie(request, '', 0)];
     if (url.searchParams.get('all') === '1') {
       const auth = await authenticateRequest(request, database, env);
       if (auth) {
         await db.bumpUserTokenVersion(database, auth.user.id);
       }
+      clearCookies.push(buildTrustedDeviceCookie(request, '', 0));
     }
     return jsonResponse({ success: true }, 200, {
-      'Set-Cookie': buildSessionCookie(request, '', 0)
+      'Set-Cookie': clearCookies
     });
   }
 
@@ -209,23 +342,14 @@ export async function handleProtectedAuthRoutes(request, url, database, env, aut
     const newHash = await hashPassword(newPassword);
     await db.updateUserPassword(database, user.id, newHash);
 
-    // Issue fresh session token with bumped token_version for current session
     const updatedUser = await db.getUserById(database, user.id);
     const jwtSecret = await getJwtSecret(database, env);
-    const sessionToken = await createSessionToken(
-      {
-        sub: updatedUser.id,
-        username: updatedUser.username,
-        ver: Number(updatedUser.token_version || 1),
-        exp: Date.now() + 7 * 24 * 3600 * 1000
-      },
-      jwtSecret
-    );
+    const cookies = await issueAuthCookies(request, updatedUser, jwtSecret);
 
     return jsonResponse(
       { success: true, message: '密码已成功更新' },
       200,
-      { 'Set-Cookie': buildSessionCookie(request, sessionToken) }
+      { 'Set-Cookie': cookies }
     );
   }
 

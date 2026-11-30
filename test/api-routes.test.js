@@ -73,6 +73,13 @@ function extractCookieValue(resp) {
   return sc.split(';')[0];
 }
 
+function extractAllCookies(resp) {
+  const list = typeof resp.headers.getSetCookie === 'function'
+    ? resp.headers.getSetCookie()
+    : (resp.headers.get('Set-Cookie') ? [resp.headers.get('Set-Cookie')] : []);
+  return list.map(s => s.split(';')[0]).join('; ');
+}
+
 test('API end-to-end: init, auth barriers, rate limit, secrets, JS dry-run, tasks CRUD, logs & scheduled()', async () => {
   const db = createD1MemoryDb();
   const env = { DB: db, TIMEZONE: 'Asia/Shanghai', MAX_LOG_RETENTION_DAYS: '30' };
@@ -219,19 +226,68 @@ test('API end-to-end: init, auth barriers, rate limit, secrets, JS dry-run, task
   resp = await worker.fetch(makeReq('/api/tasks', { cookie: newCookie }), env);
   assert.equal(resp.status, 200);
 
-  // 10. Login rate limiting after 5 wrong attempts
+  // 10. Per-IP Login rate limiting (never globally locks out admin from another IP or trusted device)
+  const attackerHeaders = { 'CF-Connecting-IP': '198.51.100.99' };
   for (let i = 0; i < 5; i++) {
     const badLogin = await worker.fetch(makeReq('/api/auth/login', {
       method: 'POST',
+      headers: attackerHeaders,
       body: { username: 'admin', password: 'wrong-password' }
     }), env);
     assert.equal(badLogin.status, 401);
   }
+  // Same attacker IP is now locked (429)
   const lockedLogin = await worker.fetch(makeReq('/api/auth/login', {
     method: 'POST',
+    headers: attackerHeaders,
     body: { username: 'admin', password: 'NewStrongPassword#2026' }
   }), env);
   assert.equal(lockedLogin.status, 429);
+
+  // Legitimate admin on a DIFFERENT IP is NOT locked out!
+  const adminOtherIpLogin = await worker.fetch(makeReq('/api/auth/login', {
+    method: 'POST',
+    headers: { 'CF-Connecting-IP': '203.0.113.50' },
+    body: { username: 'admin', password: 'NewStrongPassword#2026' }
+  }), env);
+  assert.equal(adminOtherIpLogin.status, 200);
+  const adminAllCookies = extractAllCookies(adminOtherIpLogin);
+  assert.match(adminAllCookies, /trusted_device=/);
+
+  // Even from the attacker's locked IP, a browser with a valid trusted_device cookie can still sign in
+  const trustedBypassLogin = await worker.fetch(makeReq('/api/auth/login', {
+    method: 'POST',
+    headers: attackerHeaders,
+    cookie: adminAllCookies,
+    body: { username: 'admin', password: 'NewStrongPassword#2026' }
+  }), env);
+  assert.equal(trustedBypassLogin.status, 200);
+
+  // Non-existent username guessing from an IP is also rate-limited
+  const enumIp = { 'CF-Connecting-IP': '198.51.100.77' };
+  for (let i = 0; i < 5; i++) {
+    const badUser = await worker.fetch(makeReq('/api/auth/login', {
+      method: 'POST',
+      headers: enumIp,
+      body: { username: `nonexistent_${i}`, password: 'wrong-password' }
+    }), env);
+    assert.equal(badUser.status, 401);
+  }
+  const lockedEnum = await worker.fetch(makeReq('/api/auth/login', {
+    method: 'POST',
+    headers: enumIp,
+    body: { username: 'admin', password: 'NewStrongPassword#2026' }
+  }), env);
+  assert.equal(lockedEnum.status, 429);
+
+  // Optional RECOVERY_KEY bypasses rate limit even on a locked IP
+  const envWithRecovery = { ...env, RECOVERY_KEY: 'EmergencyRecover#2026' };
+  const recoveryLogin = await worker.fetch(makeReq('/api/auth/login', {
+    method: 'POST',
+    headers: enumIp,
+    body: { username: 'admin', password: 'NewStrongPassword#2026', recoveryKey: 'EmergencyRecover#2026' }
+  }), envWithRecovery);
+  assert.equal(recoveryLogin.status, 200);
 
   // 11. Scheduled event triggers due task
   db.sqlite.prepare("UPDATE tasks SET next_run_at = '2020-01-01T00:00:00.000Z' WHERE id = ?").run(taskId);
@@ -351,6 +407,83 @@ test('API end-to-end: init, auth barriers, rate limit, secrets, JS dry-run, task
   const settingsData = await resp.json();
   assert.equal(settingsData.globalNotify.enabled, true);
   assert.equal(settingsData.securityStatus.jwtSecretManaged, false);
+  assert.equal(settingsData.loginPolicy.ipMaxAttempts, 5);
+  assert.ok(settingsData.rateLimitStats.activeLockedIps >= 2);
+
+  // 15. Web-configured Login Policy, Rate-Limit Clear & Web PBKDF2 Recovery Key
+  resp = await worker.fetch(makeReq('/api/settings/login-policy', {
+    method: 'POST',
+    cookie: newCookie,
+    body: {
+      ipRateLimitEnabled: true,
+      ipMaxAttempts: 3,
+      ipLockMinutes: 2,
+      globalBurstEnabled: true,
+      globalMaxAttempts: 25,
+      globalLockMinutes: 3
+    }
+  }), env);
+  assert.equal(resp.status, 200);
+  const policyRes = await resp.json();
+  assert.equal(policyRes.loginPolicy.ipMaxAttempts, 3);
+
+  // Wrong password fails Web recovery key setup (400)
+  resp = await worker.fetch(makeReq('/api/settings/recovery-key', {
+    method: 'POST',
+    cookie: newCookie,
+    body: { currentPassword: 'WrongPassword!', action: 'set', recoveryKey: 'WebRecoveryKey_2026_Secure' }
+  }), env);
+  assert.equal(resp.status, 400);
+
+  // Set Web recovery key with valid current password
+  resp = await worker.fetch(makeReq('/api/settings/recovery-key', {
+    method: 'POST',
+    cookie: newCookie,
+    body: { currentPassword: 'NewStrongPassword#2026', action: 'set', recoveryKey: 'WebRecoveryKey_2026_Secure' }
+  }), env);
+  assert.equal(resp.status, 200);
+  assert.equal((await resp.json()).webRecoveryKeyConfigured, true);
+
+  // Web recovery key bypasses a currently locked IP (attackerHeaders remains locked for untrusted clients)
+  const webRecoveryLogin = await worker.fetch(makeReq('/api/auth/login', {
+    method: 'POST',
+    headers: attackerHeaders,
+    body: { username: 'admin', password: 'NewStrongPassword#2026', recoveryKey: 'WebRecoveryKey_2026_Secure' }
+  }), env);
+  assert.equal(webRecoveryLogin.status, 200);
+
+  // Clear all rate limits via Web endpoint
+  resp = await worker.fetch(makeReq('/api/settings/rate-limits/clear', {
+    method: 'POST',
+    cookie: newCookie
+  }), env);
+  assert.equal(resp.status, 200);
+  assert.equal((await resp.json()).rateLimitStats.activeLockedIps, 0);
+
+  // Previously locked attacker IP can now trigger new 3-attempt threshold
+  for (let i = 0; i < 3; i++) {
+    const r = await worker.fetch(makeReq('/api/auth/login', {
+      method: 'POST',
+      headers: attackerHeaders,
+      body: { username: 'admin', password: 'wrong' }
+    }), env);
+    assert.equal(r.status, 401);
+  }
+  const lockedAt3 = await worker.fetch(makeReq('/api/auth/login', {
+    method: 'POST',
+    headers: attackerHeaders,
+    body: { username: 'admin', password: 'NewStrongPassword#2026' }
+  }), env);
+  assert.equal(lockedAt3.status, 429);
+
+  // Clear Web recovery key
+  resp = await worker.fetch(makeReq('/api/settings/recovery-key', {
+    method: 'POST',
+    cookie: newCookie,
+    body: { currentPassword: 'NewStrongPassword#2026', action: 'clear' }
+  }), env);
+  assert.equal(resp.status, 200);
+  assert.equal((await resp.json()).webRecoveryKeyConfigured, false);
 });
 
 test('API backward compatibility: v1 legacy client-prehashed password auto-upgrades on login', async () => {
