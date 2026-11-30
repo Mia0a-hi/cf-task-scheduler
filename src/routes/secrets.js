@@ -6,7 +6,11 @@ import { encryptSecretValue } from '../crypto-secrets.js';
 import { jsonResponse, readJsonBody, getSecretsMasterKey } from '../http-utils.js';
 import * as db from '../db.js';
 
-export async function handleSecretsRoutes(request, url, database, env) {
+export async function handleSecretsRoutes(request, url, database, env, auth = null) {
+  if (!auth || !auth.user) {
+    return jsonResponse({ error: '未授权或登录已过期' }, 401);
+  }
+
   // GET /api/secrets (only returns key names & descriptions, never secret values)
   if (url.pathname === '/api/secrets' && request.method === 'GET') {
     const secrets = await db.listSecrets(database);

@@ -5,7 +5,11 @@
 import { jsonResponse } from '../http-utils.js';
 import * as db from '../db.js';
 
-export async function handleLogRoutes(request, url, database) {
+export async function handleLogRoutes(request, url, database, auth = null) {
+  if (!auth || !auth.user) {
+    return jsonResponse({ error: '未授权或登录已过期' }, 401);
+  }
+
   // GET /api/logs
   if (url.pathname === '/api/logs' && request.method === 'GET') {
     const rawTaskId = url.searchParams.get('taskId');

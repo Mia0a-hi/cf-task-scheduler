@@ -64,10 +64,10 @@ export default {
 
       const handlers = [
         () => handleProtectedAuthRoutes(request, url, database, env, auth),
-        () => handleTaskRoutes(request, url, database, env),
-        () => handleLogRoutes(request, url, database),
+        () => handleTaskRoutes(request, url, database, env, auth),
+        () => handleLogRoutes(request, url, database, auth),
         () => handleSettingsRoutes(request, url, database, env, auth),
-        () => handleSecretsRoutes(request, url, database, env)
+        () => handleSecretsRoutes(request, url, database, env, auth)
       ];
 
       for (const runHandler of handlers) {

@@ -143,11 +143,19 @@ const BLOCKED_METADATA_HOSTS = new Set([
   '[0:0:0:0:0:0:0:1]'
 ]);
 
+function parseMappedIpv4FromHexPair(mapped) {
+  const hexPair = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+  if (!hexPair) return null;
+  const hi = parseInt(hexPair[1], 16);
+  const lo = parseInt(hexPair[2], 16);
+  return `${(hi >>> 8) & 0xff}.${hi & 0xff}.${(lo >>> 8) & 0xff}.${lo & 0xff}`;
+}
+
 function isPrivateOrLoopbackHost(hostname) {
   const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
   if (!host) return true;
   if (BLOCKED_METADATA_HOSTS.has(host)) return true;
-  if (host.endsWith('.localhost') || host.endsWith('.internal')) return true;
+  if (host.endsWith('.localhost') || host.endsWith('.internal') || host.endsWith('.local')) return true;
 
   // Reject single-integer / hex / octal IPv4 encodings (e.g. 2130706433, 0x7f000001)
   if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true;
@@ -164,14 +172,20 @@ function isPrivateOrLoopbackHost(hostname) {
     if (a === 100 && b >= 64 && b <= 127) return true;
   }
 
-  // IPv6 loopback / link-local / unique-local / IPv4-mapped private addresses
+  // IPv6 loopback / link-local / unique-local / IPv4-mapped & compatible addresses
   const unbracketed = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
   if (unbracketed.includes(':')) {
     if (unbracketed === '::' || unbracketed === '::1') return true;
     if (/^(fe80|fc|fd)/i.test(unbracketed)) return true;
-    if (unbracketed.startsWith('::ffff:')) {
-      const mapped = unbracketed.slice(7);
-      if (isPrivateOrLoopbackHost(mapped)) return true;
+    const v4Mapped = unbracketed.match(/^(?:::|(?:0+:){4,5}):?ffff:(.+)$/i);
+    if (v4Mapped) {
+      const mapped = v4Mapped[1];
+      const dotted = parseMappedIpv4FromHexPair(mapped) || mapped;
+      if (isPrivateOrLoopbackHost(dotted)) return true;
+    }
+    if (unbracketed.startsWith('::')) {
+      const compatDotted = parseMappedIpv4FromHexPair(unbracketed.slice(2));
+      if (compatDotted && isPrivateOrLoopbackHost(compatDotted)) return true;
     }
   }
 

@@ -202,7 +202,7 @@ export async function authenticateRequest(request, database, env) {
   const jwtSecret = await getJwtSecret(database, env);
   const token = extractToken(request);
   const session = await verifySessionToken(token, jwtSecret);
-  if (!session || !session.sub) return null;
+  if (!session || !session.sub || session.typ !== 'session') return null;
 
   const user = await db.getUserById(database, session.sub);
   if (!user) return null;

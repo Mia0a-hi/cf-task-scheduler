@@ -76,10 +76,8 @@ function createSafeObject() {
     create: (proto) => (proto === null ? Object.create(null) : {}),
     getOwnPropertyNames: (obj) => Object.getOwnPropertyNames(obj).filter(k => !FORBIDDEN_PROPS.has(k)),
     getOwnPropertyDescriptor: (obj, prop) => {
-      if (FORBIDDEN_PROPS.has(String(prop))) {
-        throw new SandboxError(`SecurityError: Access to "${String(prop)}" descriptor is forbidden`);
-      }
-      return Object.getOwnPropertyDescriptor(obj, prop);
+      const key = normalizePropKey(prop);
+      return Object.getOwnPropertyDescriptor(obj, key);
     },
     getPrototypeOf: () => {
       throw new SandboxError('SecurityError: Object.getPrototypeOf is forbidden in sandbox');
@@ -88,10 +86,8 @@ function createSafeObject() {
       throw new SandboxError('SecurityError: Object.setPrototypeOf is forbidden in sandbox');
     },
     defineProperty: (obj, prop, desc) => {
-      if (FORBIDDEN_PROPS.has(String(prop))) {
-        throw new SandboxError(`SecurityError: Defining "${String(prop)}" is forbidden in sandbox`);
-      }
-      return Object.defineProperty(obj, prop, desc);
+      const key = normalizePropKey(prop);
+      return Object.defineProperty(obj, key, desc);
     }
   };
 }
@@ -166,17 +162,23 @@ class Scope {
 }
 
 function assertSafeProperty(prop) {
-  if (FORBIDDEN_PROPS.has(String(prop))) {
+  if (typeof prop !== 'symbol' && FORBIDDEN_PROPS.has(String(prop))) {
     throw new SandboxError(`SecurityError: Access to "${String(prop)}" is forbidden in sandbox`);
   }
+}
+
+function normalizePropKey(prop) {
+  const key = typeof prop === 'symbol' ? prop : String(prop);
+  assertSafeProperty(key);
+  return key;
 }
 
 function getMemberValue(obj, prop) {
   if (obj === null || obj === undefined) {
     throw new SandboxError(`TypeError: Cannot read properties of ${obj} (reading '${String(prop)}')`);
   }
-  assertSafeProperty(prop);
-  const val = obj[prop];
+  const key = normalizePropKey(prop);
+  const val = obj[key];
   return typeof val === 'function' ? val : val;
 }
 
@@ -184,8 +186,8 @@ function setMemberValue(obj, prop, value) {
   if (obj === null || obj === undefined) {
     throw new SandboxError(`TypeError: Cannot set properties of ${obj} (setting '${String(prop)}')`);
   }
-  assertSafeProperty(prop);
-  obj[prop] = value;
+  const key = normalizePropKey(prop);
+  obj[key] = value;
   return value;
 }
 
@@ -372,8 +374,8 @@ export async function runSandboxedJs(code, context = {}, options = {}) {
             }
             bindPatternSync(prop.argument, restObj, scope, kind);
           } else {
-            const key = prop.computed ? evalSync(prop.key, scope) : (prop.key.name ?? prop.key.value);
-            usedKeys.add(String(key));
+            const key = normalizePropKey(prop.computed ? evalSync(prop.key, scope) : (prop.key.name ?? prop.key.value));
+            usedKeys.add(typeof key === 'symbol' ? key : String(key));
             bindPatternSync(prop.value, getMemberValue(value, key), scope, kind);
           }
         }
@@ -421,8 +423,8 @@ export async function runSandboxedJs(code, context = {}, options = {}) {
             }
             await bindPatternAsync(prop.argument, restObj, scope, kind);
           } else {
-            const key = prop.computed ? await evalAsync(prop.key, scope) : (prop.key.name ?? prop.key.value);
-            usedKeys.add(String(key));
+            const key = normalizePropKey(prop.computed ? await evalAsync(prop.key, scope) : (prop.key.name ?? prop.key.value));
+            usedKeys.add(typeof key === 'symbol' ? key : String(key));
             await bindPatternAsync(prop.value, getMemberValue(value, key), scope, kind);
           }
         }
@@ -800,8 +802,7 @@ export async function runSandboxedJs(code, context = {}, options = {}) {
               }
             }
           } else {
-            const key = prop.computed ? evalSync(prop.key, scope) : (prop.key.name ?? prop.key.value);
-            assertSafeProperty(key);
+            const key = normalizePropKey(prop.computed ? evalSync(prop.key, scope) : (prop.key.name ?? prop.key.value));
             obj[key] = evalSync(prop.value, scope);
           }
         }
@@ -827,8 +828,8 @@ export async function runSandboxedJs(code, context = {}, options = {}) {
             const prop = node.argument.computed
               ? evalSync(node.argument.property, scope)
               : node.argument.property.name;
-            assertSafeProperty(prop);
-            return delete obj[prop];
+            const key = normalizePropKey(prop);
+            return delete obj[key];
           }
           return true;
         }
@@ -1207,8 +1208,7 @@ export async function runSandboxedJs(code, context = {}, options = {}) {
               }
             }
           } else {
-            const key = prop.computed ? await evalAsync(prop.key, scope) : (prop.key.name ?? prop.key.value);
-            assertSafeProperty(key);
+            const key = normalizePropKey(prop.computed ? await evalAsync(prop.key, scope) : (prop.key.name ?? prop.key.value));
             obj[key] = await evalAsync(prop.value, scope);
           }
         }
@@ -1234,8 +1234,8 @@ export async function runSandboxedJs(code, context = {}, options = {}) {
             const prop = node.argument.computed
               ? await evalAsync(node.argument.property, scope)
               : node.argument.property.name;
-            assertSafeProperty(prop);
-            return delete obj[prop];
+            const key = normalizePropKey(prop);
+            return delete obj[key];
           }
           return true;
         }

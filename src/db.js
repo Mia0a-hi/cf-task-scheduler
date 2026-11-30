@@ -170,10 +170,13 @@ export async function getUserById(db, id) {
     .first();
 }
 
-export async function createUser(db, username, passwordHash) {
-  const res = await db.prepare('INSERT INTO users (username, password_hash, token_version) VALUES (?, ?, 1)')
-    .bind(username, passwordHash)
-    .run();
+export async function createInitialUser(db, username, passwordHash) {
+  const res = await db.prepare(`
+    INSERT INTO users (username, password_hash, token_version)
+    SELECT ?, ?, 1
+    WHERE NOT EXISTS (SELECT 1 FROM users)
+  `).bind(username, passwordHash).run();
+  if (!res.meta || !res.meta.changes) return null;
   return res.meta.last_row_id;
 }
 

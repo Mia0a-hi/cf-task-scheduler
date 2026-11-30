@@ -79,6 +79,9 @@ export const notifyHelpers = {
 
   async telegram(botToken, chatId, text) {
     if (!botToken || !chatId) throw new Error('Telegram botToken or chatId is empty');
+    if (/[/?#\s@\\]/.test(String(botToken))) {
+      throw new Error('Invalid Telegram botToken format');
+    }
     const url = `https://api.telegram.org/bot${botToken}/sendMessage`;
     const resp = await fetch(url, {
       method: 'POST',
@@ -102,7 +105,7 @@ export const notifyHelpers = {
       const base = validateHttpUrl(keyOrUrl).replace(/\/+$/, '');
       url = `${base}/${safeTitle}/${safeBody}`;
     } else {
-      url = `https://api.day.app/${keyOrUrl}/${safeTitle}/${safeBody}`;
+      url = `https://api.day.app/${encodeURIComponent(keyOrUrl)}/${safeTitle}/${safeBody}`;
     }
     const resp = await fetch(url, { signal: AbortSignal.timeout(10000) });
     return await parseRespSafely(resp);
@@ -121,7 +124,7 @@ export const notifyHelpers = {
   }
 };
 
-export function resolveEnvSecrets(value, secretsMap = {}) {
+export function resolveEnvSecrets(value, secretsMap = {}, skipTopLevelKeys = null) {
   if (typeof value === 'string') {
     return value.replace(/\{\{\s*SECRET\.([\w.-]+)\s*\}\}/g, (match, key) => {
       return secretsMap[key] !== undefined ? secretsMap[key] : match;
@@ -133,7 +136,11 @@ export function resolveEnvSecrets(value, secretsMap = {}) {
   if (value && typeof value === 'object') {
     const out = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = resolveEnvSecrets(v, secretsMap);
+      if (skipTopLevelKeys && skipTopLevelKeys.has(k)) {
+        out[k] = v;
+      } else {
+        out[k] = resolveEnvSecrets(v, secretsMap);
+      }
     }
     return out;
   }
@@ -159,7 +166,8 @@ export async function executeScript(script, envVars = {}, globalEnv = {}, option
   const timezone = options.timezone || globalEnv?.TIMEZONE || 'Asia/Shanghai';
   const timeoutMs = Math.min(Math.max(1000, Number(options.timeoutMs) || 25000), 60000);
   const secretsMap = options.secrets || {};
-  const resolvedEnv = resolveEnvSecrets(envVars || {}, secretsMap);
+  // Never expand {{SECRET.*}} inside untrusted external webhook inputs
+  const resolvedEnv = resolveEnvSecrets(envVars || {}, secretsMap, new Set(['TRIGGER_QUERY', 'TRIGGER_PAYLOAD']));
   const resolvedGlobalNotify = options.globalNotify
     ? resolveEnvSecrets(options.globalNotify, secretsMap)
     : null;
@@ -167,6 +175,9 @@ export async function executeScript(script, envVars = {}, globalEnv = {}, option
   if (resolvedGlobalNotify) {
     for (const s of collectSensitiveValues(resolvedGlobalNotify, {})) {
       if (!sensitiveValues.includes(s)) sensitiveValues.push(s);
+    }
+    if (typeof resolvedGlobalNotify.url === 'string' && resolvedGlobalNotify.url.length >= 6 && !sensitiveValues.includes(resolvedGlobalNotify.url)) {
+      sensitiveValues.push(resolvedGlobalNotify.url);
     }
   }
   const logBuffer = [];

@@ -15,12 +15,15 @@ import {
 import * as db from '../db.js';
 
 function constantTimeStrEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length === 0 || a.length !== b.length) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length === 0 || b.length === 0) {
     return false;
   }
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i++) {
+    const ca = i < a.length ? a.charCodeAt(i) : 0;
+    const cb = i < b.length ? b.charCodeAt(i) : 0;
+    diff |= ca ^ cb;
   }
   return diff === 0;
 }
@@ -216,7 +219,11 @@ export async function handlePublicTriggerRoute(request, url, database, env) {
   }, result.success ? 200 : 500);
 }
 
-export async function handleTaskRoutes(request, url, database, env) {
+export async function handleTaskRoutes(request, url, database, env, auth = null) {
+  if (!auth || !auth.user) {
+    return jsonResponse({ error: '未授权或登录已过期' }, 401);
+  }
+
   // GET /api/tasks
   if (url.pathname === '/api/tasks' && request.method === 'GET') {
     let tasks = await db.getTasks(database);

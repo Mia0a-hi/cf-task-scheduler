@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../src/index.js';
 import { hashPassword, computeLegacyClientHash } from '../src/auth.js';
+import { handleTaskRoutes } from '../src/routes/tasks.js';
+import { handleLogRoutes } from '../src/routes/logs.js';
+import { handleSettingsRoutes } from '../src/routes/settings.js';
+import { handleSecretsRoutes } from '../src/routes/secrets.js';
+import { handleProtectedAuthRoutes } from '../src/routes/auth.js';
 
 /**
  * Lightweight Cloudflare D1 adapter backed by Node's built-in in-memory SQLite
@@ -484,6 +489,62 @@ test('API end-to-end: init, auth barriers, rate limit, secrets, JS dry-run, task
   }), env);
   assert.equal(resp.status, 200);
   assert.equal((await resp.json()).webRecoveryKeyConfigured, false);
+
+  // 16. Security: trusted_device cookie MUST NOT be accepted as session_token or Bearer token
+  const devMatch = adminAllCookies.match(/trusted_device=([^;]+)/);
+  assert.ok(devMatch, 'Expected trusted_device token');
+  const trustedOnlyToken = devMatch[1];
+  for (const path of ['/api/tasks', '/api/settings', '/api/secrets', '/api/logs']) {
+    const asSessionCookie = await worker.fetch(makeReq(path, { cookie: `session_token=${trustedOnlyToken}` }), env);
+    assert.equal(asSessionCookie.status, 401);
+    const asBearer = await worker.fetch(makeReq(path, { headers: { Authorization: `Bearer ${trustedOnlyToken}` } }), env);
+    assert.equal(asBearer.status, 401);
+  }
+
+  // Webhook trigger payload / query must NOT expand global secrets
+  resp = await worker.fetch(makeReq(`/api/trigger/${whTaskId}?token=${whToken}&src={{SECRET.MY_API_KEY}}`, {
+    method: 'POST',
+    body: { event: '{{SECRET.MY_API_KEY}}' }
+  }), env);
+  assert.equal(resp.status, 200);
+  const whNoLeakBody = await resp.json();
+  assert.equal(whNoLeakBody.summary.includes('top_secret_val_999'), false);
+  assert.match(whNoLeakBody.summary, /\{\{SECRET\.MY_API_KEY\}\}/);
+});
+
+test('API security: fail-closed handlers & atomic concurrent init race guard', async () => {
+  const db = createD1MemoryDb();
+  const env = { DB: db, TIMEZONE: 'UTC' };
+  const fakeUrl = new URL('https://scheduler.example.com/api/tasks');
+  const fakeReq = new Request(fakeUrl);
+
+  // Direct handler calls without auth must fail closed with 401
+  for (const fn of [
+    () => handleTaskRoutes(fakeReq, fakeUrl, db, env, null),
+    () => handleLogRoutes(fakeReq, new URL('https://scheduler.example.com/api/logs'), db, null),
+    () => handleSettingsRoutes(fakeReq, new URL('https://scheduler.example.com/api/settings'), db, env, null),
+    () => handleSecretsRoutes(fakeReq, new URL('https://scheduler.example.com/api/secrets'), db, env, null),
+    () => handleProtectedAuthRoutes(
+      new Request('https://scheduler.example.com/api/auth/password', { method: 'POST', body: '{}' }),
+      new URL('https://scheduler.example.com/api/auth/password'),
+      db,
+      env,
+      null
+    )
+  ]) {
+    const r = await fn();
+    assert.equal(r.status, 401);
+  }
+
+  // Concurrent /api/auth/init calls must only allow exactly 1 admin user
+  const [r1, r2] = await Promise.all([
+    worker.fetch(makeReq('/api/auth/init', { method: 'POST', body: { username: 'admin1', password: 'StrongPassword#1' } }), env),
+    worker.fetch(makeReq('/api/auth/init', { method: 'POST', body: { username: 'admin2', password: 'StrongPassword#2' } }), env)
+  ]);
+  const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+  assert.deepEqual(statuses, [200, 400]);
+  const userCount = db.sqlite.prepare('SELECT COUNT(*) as cnt FROM users').get().cnt;
+  assert.equal(userCount, 1);
 });
 
 test('API backward compatibility: v1 legacy client-prehashed password auto-upgrades on login', async () => {

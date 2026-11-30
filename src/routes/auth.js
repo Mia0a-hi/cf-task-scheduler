@@ -42,12 +42,15 @@ const GLOBAL_WINDOW_MS = 10 * 60 * 1000;
 const GLOBAL_BUCKET_KEY = '__global__';
 
 function constantTimeStrEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length === 0 || a.length !== b.length) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length === 0 || b.length === 0) {
     return false;
   }
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i++) {
+    const ca = i < a.length ? a.charCodeAt(i) : 0;
+    const cb = i < b.length ? b.charCodeAt(i) : 0;
+    diff |= ca ^ cb;
   }
   return diff === 0;
 }
@@ -97,7 +100,7 @@ async function issueAuthCookies(request, user, jwtSecret) {
   const ver = Number(user.token_version || 1);
   const [sessionToken, deviceToken] = await Promise.all([
     createSessionToken(
-      { sub: user.id, username: user.username, ver, exp: Date.now() + 7 * 24 * 3600 * 1000 },
+      { sub: user.id, username: user.username, typ: 'session', ver, exp: Date.now() + 7 * 24 * 3600 * 1000 },
       jwtSecret
     ),
     createSessionToken(
@@ -160,17 +163,17 @@ export async function handlePublicAuthRoutes(request, url, database, env) {
     if (!username || username.length < 2 || username.length > 64) {
       return jsonResponse({ error: '用户名长度需在 2-64 个字符之间' }, 400);
     }
-    if (!password || password.length < 8) {
-      return jsonResponse({ error: '密码长度至少需 8 位字符' }, 400);
+    if (!password || password.length < 8 || password.length > 512) {
+      return jsonResponse({ error: '密码长度需在 8-512 位字符之间' }, 400);
     }
 
     const passwordHash = await hashPassword(password);
     let userId;
     try {
-      if ((await db.getUserCount(database)) > 0) {
+      userId = await db.createInitialUser(database, username, passwordHash);
+      if (!userId) {
         return jsonResponse({ error: '系统已完成初始化，禁止重复设置' }, 400);
       }
-      userId = await db.createUser(database, username, passwordHash);
     } catch {
       return jsonResponse({ error: '系统初始化冲突，请刷新后重试' }, 409);
     }
@@ -197,8 +200,8 @@ export async function handlePublicAuthRoutes(request, url, database, env) {
     const password = typeof parsed.data.password === 'string' ? parsed.data.password : '';
     const recoveryKey = typeof parsed.data.recoveryKey === 'string' ? parsed.data.recoveryKey.trim() : '';
 
-    if (!username || !password) {
-      return jsonResponse({ error: '请输入用户名和密码' }, 400);
+    if (!username || !password || username.length > 64 || password.length > 512) {
+      return jsonResponse({ error: '用户名或密码格式无效' }, 400);
     }
 
     const [jwtSecret, policy, webRecoveryHash] = await Promise.all([
@@ -210,7 +213,7 @@ export async function handlePublicAuthRoutes(request, url, database, env) {
     const ipHash = await computeIpHash(clientIp, jwtSecret);
 
     let hasRecoveryBypass = Boolean(env.RECOVERY_KEY && constantTimeStrEqual(recoveryKey, env.RECOVERY_KEY));
-    if (!hasRecoveryBypass && recoveryKey && webRecoveryHash) {
+    if (!hasRecoveryBypass && recoveryKey && recoveryKey.length <= 512 && webRecoveryHash) {
       hasRecoveryBypass = await verifyPassword(recoveryKey, webRecoveryHash);
     }
     const isTrustedDevice = hasRecoveryBypass || (await hasValidTrustedDevice(request, database, jwtSecret));
@@ -319,6 +322,10 @@ export async function handlePublicAuthRoutes(request, url, database, env) {
 }
 
 export async function handleProtectedAuthRoutes(request, url, database, env, auth) {
+  if (!auth || !auth.user) {
+    return jsonResponse({ error: '未授权或登录已过期' }, 401);
+  }
+
   // POST /api/auth/password
   if (url.pathname === '/api/auth/password' && request.method === 'POST') {
     const parsed = await readJsonBody(request);
@@ -327,8 +334,8 @@ export async function handleProtectedAuthRoutes(request, url, database, env, aut
     const oldPassword = typeof parsed.data.oldPassword === 'string' ? parsed.data.oldPassword : '';
     const newPassword = typeof parsed.data.newPassword === 'string' ? parsed.data.newPassword : '';
 
-    if (!oldPassword || !newPassword || newPassword.length < 8) {
-      return jsonResponse({ error: '新密码至少需 8 位字符' }, 400);
+    if (!oldPassword || !newPassword || newPassword.length < 8 || newPassword.length > 512) {
+      return jsonResponse({ error: '新密码长度需在 8-512 位字符之间' }, 400);
     }
 
     const user = await db.getUserByUsername(database, auth.user.username);

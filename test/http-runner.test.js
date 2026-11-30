@@ -331,6 +331,23 @@ test('runner: step.query interpolation, multi-status expect, dynamic token redac
     );
     assert.equal(failRes.success, false);
     assert.ok(calls.some(c => c.url.includes('open.feishu.cn')));
+    assert.equal(failRes.output.includes('global_demo'), false);
+
+    // Untrusted TRIGGER_QUERY / TRIGGER_PAYLOAD must NOT expand {{SECRET.*}}
+    const trigRes = await executeScript(
+      'return { own: env.OWN_ENV, q: env.TRIGGER_QUERY.q, p: env.TRIGGER_PAYLOAD };',
+      {
+        OWN_ENV: '{{SECRET.TEST_SEC}}',
+        TRIGGER_QUERY: { q: '{{SECRET.TEST_SEC}}' },
+        TRIGGER_PAYLOAD: '{{SECRET.TEST_SEC}}'
+      },
+      {},
+      { mode: 'js', secrets: { TEST_SEC: 'top_secret_abc' } }
+    );
+    assert.equal(trigRes.success, true);
+    assert.doesNotMatch(trigRes.output, /top_secret_abc/);
+    assert.match(trigRes.output, /"q":"\{\{SECRET\.TEST_SEC\}\}"/);
+    assert.match(trigRes.output, /"p":"\{\{SECRET\.TEST_SEC\}\}"/);
   } finally {
     globalThis.fetch = origFetch;
   }

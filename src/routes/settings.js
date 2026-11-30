@@ -18,6 +18,10 @@ import {
 import * as db from '../db.js';
 
 export async function handleSettingsRoutes(request, url, database, env, auth = null) {
+  if (!auth || !auth.user) {
+    return jsonResponse({ error: '未授权或登录已过期' }, 401);
+  }
+
   // GET /api/modules
   if (url.pathname === '/api/modules' && request.method === 'GET') {
     return jsonResponse({ modules: listRegisteredModules() });
@@ -138,8 +142,8 @@ export async function handleSettingsRoutes(request, url, database, env, auth = n
       return jsonResponse({ success: true, webRecoveryKeyConfigured: false });
     }
 
-    if (recoveryKey.length < 12) {
-      return jsonResponse({ error: '紧急恢复密钥长度至少需 12 位字符' }, 400);
+    if (recoveryKey.length < 12 || recoveryKey.length > 512) {
+      return jsonResponse({ error: '紧急恢复密钥长度需在 12-512 个字符之间' }, 400);
     }
 
     const hashed = await hashPassword(recoveryKey);

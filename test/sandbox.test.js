@@ -117,7 +117,7 @@ test('sandbox: try/catch/finally semantics & security guards', async () => {
     /SecurityError/
   );
 
-  // SSRF blocks localhost & private IPv4 ranges
+  // SSRF blocks localhost, private IPv4 & IPv4-mapped IPv6 ranges
   await assert.rejects(
     () => runSandboxedJs(`await fetch('http://127.0.0.1:8080/admin')`),
     /Blocked restricted host/
@@ -125,6 +125,36 @@ test('sandbox: try/catch/finally semantics & security guards', async () => {
   await assert.rejects(
     () => runSandboxedJs(`await fetch('http://localhost/api')`),
     /Blocked restricted host/
+  );
+  await assert.rejects(
+    () => runSandboxedJs(`await fetch('http://[::ffff:127.0.0.1]/admin')`),
+    /Blocked restricted host/
+  );
+  await assert.rejects(
+    () => runSandboxedJs(`await fetch('http://[::ffff:169.254.169.254]/latest')`),
+    /Blocked restricted host/
+  );
+
+  // Block stateful toString() TOCTOU property-key escape (key coerced once, never touches .constructor)
+  const toctouRead = await runSandboxedJs(`
+    const k = { i: 0, toString() { this.i++; return this.i === 1 ? 'a' : 'constructor'; } };
+    return { val: ({ a: 123 })[k], calls: k.i };
+  `);
+  assert.deepEqual(toctouRead, { val: 123, calls: 1 });
+
+  const toctouWrite = await runSandboxedJs(`
+    const k = { i: 0, toString() { this.i++; return this.i === 1 ? 'safeKey' : 'constructor'; } };
+    const obj = { [k]: 99 };
+    return { keys: Object.keys(obj), val: obj.safeKey, calls: k.i };
+  `);
+  assert.deepEqual(toctouWrite, { keys: ['safeKey'], val: 99, calls: 1 });
+
+  await assert.rejects(
+    () => runSandboxedJs(`
+      const k = { toString() { return 'constructor'; } };
+      return ({})[k];
+    `),
+    /SecurityError/
   );
 
   // Destructuring assignment & AbortSignal availability
