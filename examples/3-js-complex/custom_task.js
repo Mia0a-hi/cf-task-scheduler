@@ -1,57 +1,57 @@
 /**
- * 案例三：自定义复杂 JavaScript 任务模块
- * 适用于：特定私有哈希算法、网页深度解析、复杂数据清洗等场景
+ * 案例三：自定义复杂 JavaScript 任务模块（也可拆去 export 函数壳后直接在在线 JS 工作台运行）
+ * 适用于：私有 HMAC/SHA 签名、动态业务编排、多接口聚合与定制化推送
  */
 
-export async function runCustomTask({ env, log, warn, error, notify, fetch, sleep }) {
+export async function runCustomTask({ env, log, notify, http, utils, sleep }) {
   log('🚀 === 开始执行自定义业务任务 ===');
 
-  // 1. 读取任务私有凭证（由 Web 面板中的 JSON 传入）
+  // 1. 读取任务环境变量（推荐将敏感 Key 存入全局 Secrets 后以 {{SECRET.API_KEY}} 引用）
   const apiKey = env.API_KEY;
   const webhook = env.WECOM_WEBHOOK;
 
   if (!apiKey) {
-    throw new Error('未在 Web 面板的环境变量中配置 API_KEY');
+    throw new Error('未在任务环境变量中配置 API_KEY');
   }
 
-  // 2. 第一步：获取当前服务器时间与动态签名
-  log('[步骤 1/3] 正在生成请求签名与防重放时间戳...');
+  // 2. 第一步：使用内置 utils 计算 HMAC-SHA256 签名与防重放时间戳
+  log('[步骤 1/3] 正在生成 HMAC-SHA256 请求签名与时间戳...');
   const timestamp = Date.now();
-  
-  // 演示使用 WebCrypto 计算 SHA-256 签名
-  const enc = new TextEncoder();
   const signRaw = `key=${apiKey}&time=${timestamp}`;
-  const digest = await crypto.subtle.digest('SHA-256', enc.encode(signRaw));
-  const signature = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
-  log(`[+] 签名计算完成: ${signature.substring(0, 16)}...`);
+  const signature = await utils.hmacSha256(apiKey, signRaw);
+  log(`[+] 签名计算完成: ${signature.slice(0, 16)}...`);
 
-  // 3. 延时防频控
-  log('[*] 等待 1 秒...');
-  await sleep(1000);
+  // 3. 延时防频控（内置 sleep 上限单次 10s）
+  log('[*] 等待 800ms...');
+  await sleep(800);
 
-  // 4. 第二步：发起接口调用
+  // 4. 第二步：使用内置 http 客户端发起 POST 请求（自动带超时保护与 JSON 解析）
   log('[步骤 2/3] 发送签名业务请求...');
-  const targetUrl = 'https://httpbin.org/post';
-  const resp = await fetch(targetUrl, {
-    method: 'POST',
+  const resp = await http.post('https://httpbin.org/post', {
     headers: {
-      'Content-Type': 'application/json',
       'X-Signature': signature,
       'X-Timestamp': String(timestamp)
     },
-    body: JSON.stringify({
+    body: {
       action: 'daily_reward',
-      client: 'cf-scheduler'
-    })
+      date: utils.today(),
+      client: 'cf-task-scheduler'
+    }
   });
 
-  const responseJson = await resp.json();
+  if (!resp.ok) {
+    throw new Error(`接口请求失败: HTTP ${resp.status}`);
+  }
   log(`[+] 接口响应成功: HTTP ${resp.status}`);
 
-  // 5. 第三步：组装结果并推送企微或 Bark 通知
+  // 5. 第三步：组装 Markdown 报告并推送通知
   log('[步骤 3/3] 正在分发执行通报...');
-  const reportTime = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
-  const resultMsg = `### 🌟 自定义任务执行成功\n- **时间**: ${reportTime}\n- **状态**: HTTP ${resp.status}\n- **签名摘要**: \`${signature.substring(0, 12)}...\``;
+  const resultMsg = [
+    '### 🌟 自定义任务执行成功',
+    `- **时间**: ${utils.now()}`,
+    `- **状态**: HTTP ${resp.status}`,
+    `- **签名摘要**: \`${signature.slice(0, 12)}...\``
+  ].join('\n');
 
   if (webhook) {
     await notify.wecom(webhook, resultMsg, 'markdown');
@@ -61,7 +61,7 @@ export async function runCustomTask({ env, log, warn, error, notify, fetch, slee
   log('🎉 === 任务全部顺利结束 ===');
   return {
     status: resp.status,
-    signature,
+    signaturePrefix: signature.slice(0, 12),
     timestamp
   };
 }

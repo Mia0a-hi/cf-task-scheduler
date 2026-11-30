@@ -1,32 +1,19 @@
-# 📚 CF Task Scheduler 自动化任务实战范例库 (Task Examples)
+# 任务编排示例与 Webhook 指南
 
-本目录汇总了三种不同复杂度的自动化任务实现范例，以及完整的 **Webhook 告警通知字段规范**（仅支持企业微信、飞书、Bark，已剔除 Telegram）。
+本目录汇总了三种典型复杂度的自动化任务范例，以及完整的结果推送 / 外部 Webhook 触发器指南：
 
----
-
-## 📁 目录索引
-
-| 目录 | 适用场景 | 需要动代码吗？ | 核心能力 |
-|---|---|:---:|---|
-| [**1-json-simple**](./1-json-simple/) | **JSON 简单案例**：单接口签到 / 网站健康检查 / 每日资讯推送 | ❌ **0 代码**（纯网页配置） | 自动携带 Header、Token、Body，探测可用性与告警 |
-| [**2-json-complex**](./2-json-complex/) | **JSON 复杂案例**：多接口串联（登录拿 Token $\rightarrow$ 提取变量 $\rightarrow$ 带 Token 签到） | ❌ **0 代码**（纯网页配置） | 声明式 `STEPS` 流水线、JSON 路径与正则提取、`{{变量}}` 自动注入 |
-| [**3-js-complex**](./3-js-complex/) | **JS 复杂案例**：必须依赖私有算法加密、网页深度爬取的大型脚本 | ✅ **需在本地建文件** | 完整的 JS 自由度，调用 WebCrypto 计算签名，多步判断 |
+| 范例 / 指南 | 适用场景 | 核心能力 |
+| :--- | :--- | :--- |
+| [1. 简单 HTTP 请求](./1-json-simple/README.md) | 单接口保活、心跳探测、固定频率报时推送 | 可视化 URL/Method/Headers 表单、断言校验 (`EXPECT`)、时间占位符 |
+| [2. 混合多步工作流](./2-json-complex/README.md) | 先登录/拿 Nonce 再签到、多接口串联、条件跳过 | `STEPS` 混合步骤 (`http` / `js` / `delay` / `notify`)、自动 Cookie Jar、JSONPath 变量拾取器、`when`/`skipIf` 分支与单步重试 |
+| [3. 在线 JS 与自定义模块](./3-js-complex/README.md) | 复杂加密签名、多接口聚合、任意控制流 | 零 `eval` 的 **在线 JS 沙盒**（实时编辑 + 试跑）与 `src/modules/` 扩展模块 |
+| [Webhook 通知与触发器规范](./WEBHOOK_SUPPORT.md) | 任务结果推送 & CI/GitHub 外部回调触发 | 原生支持 **企业微信、飞书、iOS Bark、Telegram、通用 JSON Webhook**，以及 `/api/trigger/:id` 入站触发器 |
 
 ---
 
-## 🔔 支持的 Webhook 字段速查 (企业微信 / 飞书 / Bark)
+## 新手推荐路径
 
-详细使用文档参见 👉 [**WEBHOOK_SUPPORT.md**](./WEBHOOK_SUPPORT.md)
-
-### 1. 常用简写字段（自动识别通道）
-- **企业微信**：`"WECOM_WEBHOOK": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxxx"`
-- **飞书**：`"FEISHU_WEBHOOK": "https://open.feishu.cn/open-apis/bot/v2/hook/xxxx"`
-- **iOS Bark**：`"BARK_URL": "https://api.day.app/YOUR_KEY/"`
-
-### 2. 标准通用字段
-- `"WEBHOOK_URL": "目标Webhook链接"`
-- `"WEBHOOK_TYPE": "wecom" | "feishu" | "bark"`
-
-### 3. 告警控制选项
-- `"NOTIFY_ALWAYS": "true"`：无论成功还是失败均推送通知（默认仅失败报警）。
-- `"FAIL_ON_ERROR": "true"`：接口返回非 2xx 状态码时判定任务失败并触发报警。
+1. 在 Web 控制台点击 **「新建任务」** 进入全屏拆分工作台。
+2. 左上角选择预设模板（如 `服务健康检查`、`混合工作流: HTTP + JS 签名 + 条件跳过`、`在线 JS：带签名与通知的动态脚本`）即可一键填充完整配置。
+3. 在 **「环境变量」** 页签或 **「系统设置 -> 全局加密凭据库 (AES-256-GCM)」** 管理 Token/Key，并通过 `{{SECRET.KEY}}` 引用，日志会自动脱敏。
+4. 点击右上角 **「试跑调试」**（或按 `Ctrl + Enter`）即可在右侧 **「调试与追踪」** 面板查看分步耗时的 `stepsTrace` 详情与脱敏日志。

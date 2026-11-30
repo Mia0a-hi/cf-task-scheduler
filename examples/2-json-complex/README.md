@@ -1,74 +1,43 @@
-# 案例二：JSON 复杂案例 (多接口变量提取与串联流水线)
+# 示例二：混合多步工作流（HTTP + JS + 条件分支）
 
-适用于需要**多个前置 API 联动**的业务场景：**先请求 API 1 拿 Token / Cookie，提取出变量后，自动注入到 API 2 发起打卡**。
+此示例演示如何编排一个完整的多步骤自动化链路：
+1. 第一步 (`http`) 发起登录/初始化请求，自动保留响应 Cookie（`COOKIE_JAR: true`），并通过 **JSONPath / Cookie / Regex** 提取动态凭证存入共享上下文变量 `vars`；
+2. 也可插入 **`js` 步骤** 实时计算 HMAC/SHA 签名，或通过 `delay` 延时防频控；
+3. 下游步骤通过 `{{varName}}` 引用上游变量，支持 `when` / `skipIf` 条件表达式、单步重试与失败容错，最后结合通知渠道或 `notify` 步骤上报结果。
 
----
+## 示例配置文件
 
-## 🎯 业务场景示例
-1. **前置步骤**：调用登录接口，输入账号密码，拿到短期 Token。
-2. **变量提取**：从返回的 JSON 结果中提取 Token（如 `data.accessToken`）。
-3. **后续步骤**：携带该 Token，动态替换到请求头 `Authorization: Bearer {{sessionToken}}` 完成打卡。
-4. **全流程通报**：汇总各步骤执行状态并推送到企业微信、飞书或 Bark。
+参考：[task-config.json](./task-config.json)
 
----
+## 核心特性说明
 
-## 💻 Web 管理控制台配置步骤
+### 1. 支持的 4 种混合步骤类型 (`type`)
+- **`http`**：发起 HTTP 请求，支持 `url`、`method`、`headers`、`query`、`body`、`extract` 变量提取、`expect` 断言。
+- **`js`**：在无 `eval` 的轻量 JS 沙盒中执行代码片段，可直接读取 `vars`（上游提取的所有变量）、`env`、`utils`（`md5`/`sha256`/`hmacSha256` 等）并返回对象自动合入 `vars`。
+- **`delay`**：等待指定毫秒数（`delayMs` 或 `ms`，单次上限 10000ms）用于接口限流避让。
+- **`notify`**：主动向配置的 Webhook 推送模板消息（支持 `channel`、`target`、`message`）。
 
-在网页端点击 **「+ 新建任务」**，表单填写如下：
+### 2. 自动状态提取规则 (`extract`)
 
-1. **任务名称**：`多接口自动登录并签到`
-2. **Cron 调度表达式**：`0 9 * * *`（每天 09:00）
-3. **调度模块标识 / 说明**：
-   ```text
-   http
-   ```
-4. **环境变量与凭据 (JSON 格式)**：
-   粘贴 `task-config.json` 的内容：
-   ```json
-   {
-     "STEPS": [
-       {
-         "name": "login_step",
-         "url": "https://api.example.com/api/v1/auth/login",
-         "method": "POST",
-         "body": {
-           "account": "user_demo",
-           "secret": "password123"
-         },
-         "extract": {
-           "sessionToken": "data.accessToken",
-           "memberId": "data.user.id"
-         },
-         "sleep": 1000
-       },
-       {
-         "name": "checkin_step",
-         "url": "https://api.example.com/api/v1/user/checkin",
-         "method": "POST",
-         "headers": {
-           "Authorization": "Bearer {{sessionToken}}",
-           "Content-Type": "application/json"
-         },
-         "body": {
-           "uid": "{{memberId}}"
-         }
-       }
-     ],
-     "WEBHOOK_URL": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=YOUR_WECOM_KEY",
-     "WEBHOOK_TYPE": "wecom",
-     "NOTIFY_ALWAYS": "true"
-   }
-   ```
+试跑任意 HTTP 步骤后，可在右侧 **「调试与追踪」** 中点击 **交互式 JSON 树形拾取器** 一键生成提取路径：
 
----
+| 规则前缀 / 语法 | 提取来源 | 示例 |
+| :--- | :--- | :--- |
+| 默认 JSONPath（支持数组索引） | 响应 JSON 数据体 | `data.token`、`items[0].id` |
+| `headers.<name>` | 响应 HTTP Header（不区分大小写） | `headers.set-cookie`、`headers.x-request-id` |
+| `cookies.<name>` | 响应 `Set-Cookie` 解析后的键值 | `cookies.session_id` |
+| `regex:/pattern/flags` 或 `regex:pattern` | 正则匹配正文（优先返回第 1 捕获组） | `regex:/csrfToken=([a-z0-9]+)/i` |
+| `status` | HTTP 数字状态码 | `status` |
+| `body` | 原始文本响应体 | `body` |
 
-## 🔍 `extract` 数据提取语法指南
+### 3. 流程控制与容错字段
+- **`COOKIE_JAR: true`**：自动收集上游步骤返回的 `Set-Cookie` 并透明注入后续 `http` 步骤的 `Cookie` 请求头。
+- **条件分支**：支持 JS 表达式 `when`（为真才执行）与 `skipIf`（为真则跳过），表达式可直接访问 `vars` 与 `env`，如 `vars.alreadySigned === 'true'`。
+- **单步重试与错误处理**：支持 `retry: { count: 1, delayMs: 500 }` 以及 `onError: 'stop' | 'continue'`。
+- **局部单步调试**：在工作台可点击任意步骤的 **「运行至此步」**，只执行至该步骤并实时预览中间态 `vars` 与响应 JSON。
 
-在任意步骤中添加 `"extract": { "变量名": "提取规则" }`，即可将值保存到内存并在后续步骤使用 `{{变量名}}` 引用：
+## 工作台操作流程
 
-| 提取场景 | 规则写法 | 示例 |
-|---|---|---|
-| **JSON 嵌套属性** | 直接写属性路径 | `"token": "data.token"` 或 `"id": "user.info.id"` |
-| **Response Headers** | `headers.请求头名` | `"cookie": "headers.set-cookie"` |
-| **HTML / 文本正则** | `regex:正则表达式` | `"csrf": "regex:name=\"csrf\" value=\"([^\"]+)\""` |
-| **HTTP 状态码** | `status` | `"lastCode": "status"` |
+1. 新建任务，直接套用内置模板 **「混合工作流: HTTP + JS 签名 + 条件跳过」**，或在 **「环境变量」** 页签粘贴 [task-config.json](./task-config.json)。
+2. 切换到左侧 **「工作流 (HTTP / Steps)」** 画布，逐卡检查与微调每个步骤的参数、提取规则与断言。
+3. 在右上角点击 **「试跑调试」**，在右侧 **「调试与追踪 -> 步骤时间线」** 逐一检查每步请求/响应摘要与变量快照。

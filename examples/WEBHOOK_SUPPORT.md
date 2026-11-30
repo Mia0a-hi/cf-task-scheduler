@@ -1,83 +1,78 @@
-# 🔔 Webhook 通知支持规范说明 (Webhook Specification)
+# Webhook 通知推送与外部触发器指南
 
-本项目内置原生支持 **企业微信**、**飞书** 与 **iOS Bark** 三大主流通知渠道（已剔除 Telegram 等外部渠道）。
-
----
-
-## 📌 支持的 Webhook 环境变量字段
-
-在 Web 管理面板配置任务时，可以在「环境变量与凭据 (JSON 格式)」中配置以下字段：
-
-### 1. 简写字段（自动识别通道）
-
-| 字段名 (Key) | 说明 | 示例值 |
-|---|---|---|
-| `WECOM_WEBHOOK` | **企业微信群机器人** Webhook 完整链接 | `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxxx-xxxx-xxxx` |
-| `FEISHU_WEBHOOK` | **飞书群机器人** Webhook 完整链接 | `https://open.feishu.cn/open-apis/bot/v2/hook/xxxx-xxxx-xxxx` |
-| `BARK_URL` | **iOS Bark 移动端** 推送完整链接 | `https://api.day.app/YOUR_BARK_KEY/` 或 自建 Bark 服务地址 |
-
-> **提示**：如果配置了简写字段，系统会自动按照对应的通道协议格式化发送。
+本项目支持双向 Webhook 能力：
+1. **出站通知推送（Outbound Notification）**：原生支持 **企业微信 (WeCom)**、**飞书 (Feishu)**、**iOS Bark**、**Telegram** 以及 **通用 JSON Webhook**。
+2. **入站外部触发器（Inbound Webhook Trigger）**：为任意任务生成专属 Trigger Token 后，可通过外部系统（如 GitHub Actions、CI/CD、监控告警）实时触发执行。
 
 ---
 
-### 2. 标准通用字段（通过 `WEBHOOK_TYPE` 指定类型）
+## 一、出站通知配置方式
 
-| 字段名 (Key) | 可选值 | 说明 |
-|---|---|---|
-| `WEBHOOK_URL` | Webhook 地址 | 对应机器人的完整 HTTP/HTTPS 请求链接 |
-| `WEBHOOK_TYPE` | `wecom` \| `feishu` \| `bark` | 指定通道协议类型，默认为 `wecom` |
+### 方式 1：工作台「通知渠道」面板配置（推荐）
 
-#### 配置示例：
+在工作流画布底部的 **「通知渠道」** 区域可直接勾选与填写：
+- **通知渠道 (`WEBHOOK_TYPE`)**：`wecom`（企业微信）/ `feishu`（飞书机器人）/ `bark`（iOS Bark）/ `generic`（通用 JSON POST）
+- **Webhook URL (`WEBHOOK_URL`)**：支持直接填写地址，或引用加密凭据 `{{SECRET.WECOM_URL}}`
+- **成功也通知 (`NOTIFY_ALWAYS`)**：默认仅在任务失败或显式触发 `notify` 步骤时推送，勾选后成功与失败均推送
+
+### 方式 2：在任务「环境变量」JSON 中配置多通道
+
+同一任务可同时配置多个通知通道，Runner 会遍历所有已配置的通道并逐个发送：
+
+| 字段名 | 说明 | 示例值 |
+| :--- | :--- | :--- |
+| `WECOM_WEBHOOK` | 企业微信群机器人 Webhook | `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key={{SECRET.WECOM_KEY}}` |
+| `FEISHU_WEBHOOK` | 飞书群机器人 Webhook | `https://open.feishu.cn/open-apis/bot/v2/hook/xxx` |
+| `BARK_URL` | iOS Bark 推送 Key 或完整 URL | `https://api.day.app/{{SECRET.BARK_KEY}}` |
+| `TELEGRAM_BOT_TOKEN` | Telegram Bot Token（需配合 Chat ID） | `{{SECRET.TG_BOT_TOKEN}}` |
+| `TELEGRAM_CHAT_ID` | Telegram 目标群组或用户 Chat ID | `123456789` |
+| `WEBHOOK_URL` | 通用单一 Webhook 地址 | `https://example.com/webhook` |
+| `WEBHOOK_TYPE` | 配合 `WEBHOOK_URL` 指定格式 | `wecom` / `feishu` / `bark` / `telegram` / `generic`（默认 `wecom`） |
+| `NOTIFY_ALWAYS` | 布尔值，成功是否推送汇总消息 | `true` / `false`（默认 `false`） |
+| `FAIL_ON_ERROR` | HTTP 非 2xx 或断言失败时是否判定任务失败 | `true` / `false`（默认 `true`） |
+
+> [!TIP]
+> 强烈建议将 Webhook Key、Bot Token 等敏感信息保存在 **系统设置 -> 全局加密凭据库** 中（底层使用 AES-256-GCM 加密落库），再在任务中通过 `{{SECRET.KEY}}` 引用，执行日志与追踪详情会自动脱敏。
+
+---
+
+## 二、示例 JSON 配置
+
 ```json
 {
-  "WEBHOOK_URL": "https://api.day.app/YOUR_BARK_KEY/",
-  "WEBHOOK_TYPE": "bark"
+  "URL": "https://api.example.com/v1/health",
+  "METHOD": "GET",
+  "EXPECT": { "status": 200 },
+  "WECOM_WEBHOOK": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key={{SECRET.WECOM_KEY}}",
+  "BARK_URL": "{{SECRET.BARK_URL}}",
+  "NOTIFY_ALWAYS": false,
+  "FAIL_ON_ERROR": true
 }
 ```
 
----
+### 在 JS 脚本或 Hybrid `notify` 步骤中主动发送
 
-## ⚙️ 辅助通知控制字段
+在 **在线 JS 脚本** 或工作流的 **`js` 步骤** 中，可直接调用注入的 `notify` 对象：
 
-| 控制字段 (Key) | 默认值 | 作用说明 |
-|---|---|---|
-| `NOTIFY_ALWAYS` | `"false"` | 设为 `"true"` 时，**无论任务执行成功还是失败，都会发送通知**；默认仅在失败时报警。 |
-| `FAIL_ON_ERROR` | `"true"` | 接口返回非 2xx 状态码时，是否将整个任务标记为失败状态并报警。 |
+```javascript
+await notify.wecom(env.WECOM_WEBHOOK, '### ✅ 签到完成\n> 日期: ' + utils.today(), 'markdown');
+await notify.feishu(env.FEISHU_WEBHOOK, '任务执行完成');
+await notify.bark(env.BARK_URL, '任务提醒', '今日签到已完成');
+await notify.telegram(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID, '<b>任务完成</b>');
+await notify.generic(env.CUSTOM_HOOK, { status: 'ok', date: utils.today() });
+```
 
----
-
-## 📋 三大通道格式与平台配置指引
-
-### 通道一：企业微信机器人 (WeCom)
-- **获取方式**：在企业微信电脑端，进入任意内部群 $\rightarrow$ 点击右上角「...」 $\rightarrow$ 「添加群机器人」 $\rightarrow$ 复制 Webhook 地址。
-- **消息格式**：支持普通文本（Text）与 Markdown 卡片（卡片标题、引用框、加粗与时间戳）。
-- **JSON 配置示例**：
-  ```json
-  {
-    "WECOM_WEBHOOK": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=693a91f6-7xxx-4bc4-97a0-0ec2fa54xxxx"
-  }
-  ```
+在工作流画布中也可直接添加 **`notify` 步骤**，按 `when` / `skipIf` 条件发送模板消息（支持 `{{var}}` 插值）。
 
 ---
 
-### 通道二：飞书机器人 (Feishu / Lark)
-- **获取方式**：在飞书电脑端，进入任意群组 $\rightarrow$ 点击设置 $\rightarrow$ 「群机器人」 $\rightarrow$ 「添加机器人」 $\rightarrow$ 「自定义机器人」 $\rightarrow$ 复制 Webhook 地址。
-- **消息格式**：标准 JSON 纯文本通知。
-- **JSON 配置示例**：
-  ```json
-  {
-    "FEISHU_WEBHOOK": "https://open.feishu.cn/open-apis/bot/v2/hook/a1b2c3d4-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-  }
-  ```
+## 三、外部 Webhook 入站触发 (`/api/trigger/:id`)
 
----
+在任务工作台右侧 **「调度与配置」** 页签下生成 **外部 Webhook 触发器** Token 后，可通过任意外部系统主动拉起该任务：
 
-### 通道三：iOS Bark 移动端推送 (Bark)
-- **获取方式**：在 iPhone App Store 搜索下载 **Bark**，打开 App 即可直接复制属于你的专属设备链接。
-- **消息格式**：支持移动端通知横幅、震动、铃声及角标。
-- **JSON 配置示例**：
-  ```json
-  {
-    "BARK_URL": "https://api.day.app/YOUR_DEVICE_KEY/"
-  }
-  ```
+- **端点**：`POST /api/trigger/<task_id>?token=<trigger_token>`（亦支持 `GET`）
+- **鉴权方式**（任选其一，恒定时间比对）：
+  1. Query 参数：`?token=<trigger_token>`
+  2. 请求头：`X-Trigger-Token: <trigger_token>`
+  3. Bearer 头：`Authorization: Bearer <trigger_token>`
+- **入参透传**：外部请求的 Query 参数会注入 `env.TRIGGER_QUERY`，POST 请求体（上限 32KB，自动解析 JSON 或保留文本）会注入 `env.TRIGGER_PAYLOAD`，日志标记触发类型为 `webhook`。

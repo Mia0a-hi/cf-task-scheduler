@@ -1,11 +1,18 @@
 /**
  * Security & Authentication Module
- * Implements irreversible password hashing via Web Crypto PBKDF2-SHA256 with random salt
- * and secure HMAC-SHA256 JWT-compatible session tokens.
+ * - PBKDF2-SHA256 irreversible password hashing with per-user 16-byte random salt
+ * - HMAC-SHA256 JWT session tokens with token_version revocation support
+ * - Legacy client SHA-256 pre-hash compatibility + constant-time verification
  */
 
 const ITERATIONS = 100000;
+const MIN_ITERATIONS = 10000;
+const MAX_ITERATIONS = 500000;
 const KEY_LEN = 32; // 256 bits
+
+// Pre-computed valid PBKDF2 hash used for constant-time dummy verification when user is missing
+const DUMMY_PBKDF2_HASH =
+  'pbkdf2:sha256:100000:000102030405060708090a0b0c0d0e0f:0000000000000000000000000000000000000000000000000000000000000000';
 
 function bufToHex(buf) {
   return Array.from(new Uint8Array(buf))
@@ -14,9 +21,34 @@ function bufToHex(buf) {
 }
 
 function hexToBuf(hex) {
+  if (typeof hex !== 'string' || hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) {
+    return null;
+  }
   const bytes = new Uint8Array(hex.length / 2);
   for (let i = 0; i < hex.length; i += 2) {
-    bytes[i / 2] = parseInt(hex.substr(i, 2), 16);
+    bytes[i / 2] = parseInt(hex.slice(i, i + 2), 16);
+  }
+  return bytes;
+}
+
+function bytesToBase64Url(bytes) {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+}
+
+function base64UrlToBytes(b64Url) {
+  let b64 = b64Url.replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4 !== 0) {
+    b64 += '=';
+  }
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
 }
@@ -31,11 +63,24 @@ function timingSafeEqual(a, b) {
 }
 
 /**
- * Irreversibly hash a plaintext password with PBKDF2 + random salt
- * @param {string} password 
+ * Legacy v1 client pre-hash format: SHA-256(lowercase(username) + ":" + rawPassword)
+ */
+export async function computeLegacyClientHash(username, password) {
+  const enc = new TextEncoder();
+  const cleanUser = String(username || 'admin').trim().toLowerCase();
+  const digest = await crypto.subtle.digest('SHA-256', enc.encode(`${cleanUser}:${password}`));
+  return bufToHex(digest);
+}
+
+/**
+ * Irreversibly hash a password with PBKDF2-SHA256 + 16-byte random salt
+ * @param {string} password
  * @returns {Promise<string>} Format: pbkdf2:sha256:<iterations>:<saltHex>:<hashHex>
  */
 export async function hashPassword(password) {
+  if (typeof password !== 'string' || password.length === 0) {
+    throw new Error('Password must be a non-empty string');
+  }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const enc = new TextEncoder();
   const passwordKey = await crypto.subtle.importKey(
@@ -49,7 +94,7 @@ export async function hashPassword(password) {
   const derivedBits = await crypto.subtle.deriveBits(
     {
       name: 'PBKDF2',
-      salt: salt,
+      salt,
       iterations: ITERATIONS,
       hash: 'SHA-256'
     },
@@ -61,22 +106,31 @@ export async function hashPassword(password) {
 }
 
 /**
- * Verify a plaintext password against the stored irreversible hash
- * @param {string} password 
- * @param {string} storedHash 
+ * Verify a password against stored PBKDF2-SHA256 hash
+ * @param {string} password
+ * @param {string} storedHash
  * @returns {Promise<boolean>}
  */
 export async function verifyPassword(password, storedHash) {
   try {
-    if (!storedHash || typeof storedHash !== 'string') return false;
+    if (typeof password !== 'string' || !storedHash || typeof storedHash !== 'string') {
+      return false;
+    }
     const parts = storedHash.split(':');
     if (parts.length !== 5 || parts[0] !== 'pbkdf2' || parts[1] !== 'sha256') {
       return false;
     }
 
     const iterations = parseInt(parts[2], 10);
+    if (!Number.isInteger(iterations) || iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS) {
+      return false;
+    }
+
     const salt = hexToBuf(parts[3]);
     const expectedHashBytes = hexToBuf(parts[4]);
+    if (!salt || !expectedHashBytes || expectedHashBytes.byteLength !== KEY_LEN) {
+      return false;
+    }
 
     const enc = new TextEncoder();
     const passwordKey = await crypto.subtle.importKey(
@@ -90,8 +144,8 @@ export async function verifyPassword(password, storedHash) {
     const actualBits = await crypto.subtle.deriveBits(
       {
         name: 'PBKDF2',
-        salt: salt,
-        iterations: iterations,
+        salt,
+        iterations,
         hash: 'SHA-256'
       },
       passwordKey,
@@ -99,29 +153,28 @@ export async function verifyPassword(password, storedHash) {
     );
 
     return timingSafeEqual(new Uint8Array(actualBits), expectedHashBytes);
-  } catch (err) {
-    console.error('Password verification error:', err);
+  } catch {
     return false;
   }
 }
 
 /**
- * Create a secure HMAC-SHA256 session token
+ * Constant-time dummy PBKDF2 check to mitigate username enumeration timing attacks
+ */
+export async function dummyVerifyPassword(password) {
+  await verifyPassword(typeof password === 'string' ? password : 'dummy', DUMMY_PBKDF2_HASH);
+  return false;
+}
+
+/**
+ * Create a secure HMAC-SHA256 JWT session token
  */
 export async function createSessionToken(payload, secret) {
   const header = { alg: 'HS256', typ: 'JWT' };
   const enc = new TextEncoder();
 
-  const b64Url = (obj) => {
-    const json = typeof obj === 'string' ? obj : JSON.stringify(obj);
-    return btoa(unescape(encodeURIComponent(json)))
-      .replace(/=/g, '')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_');
-  };
-
-  const headerB64 = b64Url(header);
-  const payloadB64 = b64Url(payload);
+  const headerB64 = bytesToBase64Url(enc.encode(JSON.stringify(header)));
+  const payloadB64 = bytesToBase64Url(enc.encode(JSON.stringify(payload)));
   const dataToSign = `${headerB64}.${payloadB64}`;
 
   const cryptoKey = await crypto.subtle.importKey(
@@ -133,26 +186,28 @@ export async function createSessionToken(payload, secret) {
   );
 
   const signature = await crypto.subtle.sign('HMAC', cryptoKey, enc.encode(dataToSign));
-  const sigB64 = btoa(String.fromCharCode(...new Uint8Array(signature)))
-    .replace(/=/g, '')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_');
+  const sigB64 = bytesToBase64Url(new Uint8Array(signature));
 
   return `${dataToSign}.${sigB64}`;
 }
 
 /**
- * Verify session token and return payload
+ * Verify JWT session token signature, algorithm, and expiration
  */
 export async function verifySessionToken(token, secret) {
   try {
-    if (!token || typeof token !== 'string') return null;
+    if (!token || typeof token !== 'string' || !secret) return null;
     const parts = token.split('.');
     if (parts.length !== 3) return null;
 
     const [headerB64, payloadB64, sigB64] = parts;
-    const dataToSign = `${headerB64}.${payloadB64}`;
     const enc = new TextEncoder();
+    const dec = new TextDecoder();
+
+    const header = JSON.parse(dec.decode(base64UrlToBytes(headerB64)));
+    if (!header || header.alg !== 'HS256') {
+      return null;
+    }
 
     const cryptoKey = await crypto.subtle.importKey(
       'raw',
@@ -162,24 +217,20 @@ export async function verifySessionToken(token, secret) {
       ['verify']
     );
 
-    const sigStr = atob(sigB64.replace(/-/g, '+').replace(/_/g, '/'));
-    const sigBytes = new Uint8Array(sigStr.length);
-    for (let i = 0; i < sigStr.length; i++) {
-      sigBytes[i] = sigStr.charCodeAt(i);
-    }
-
+    const sigBytes = base64UrlToBytes(sigB64);
+    const dataToSign = `${headerB64}.${payloadB64}`;
     const isValid = await crypto.subtle.verify('HMAC', cryptoKey, sigBytes, enc.encode(dataToSign));
     if (!isValid) return null;
 
-    const payloadJson = decodeURIComponent(escape(atob(payloadB64.replace(/-/g, '+').replace(/_/g, '/'))));
-    const payload = JSON.parse(payloadJson);
+    const payload = JSON.parse(dec.decode(base64UrlToBytes(payloadB64)));
+    if (!payload || typeof payload !== 'object') return null;
 
     if (payload.exp && Date.now() > payload.exp) {
       return null;
     }
 
     return payload;
-  } catch (err) {
+  } catch {
     return null;
   }
 }

@@ -1,13 +1,16 @@
 {
   "name": "cf-task-scheduler",
-  "version": "1.0.0",
-  "description": "Serverless Cron Task Scheduler & Management Dashboard on Cloudflare Workers + D1",
+  "version": "2.1.0",
+  "description": "Serverless Cron Task Scheduler & Workflow Workbench on Cloudflare Workers + D1",
   "main": "src/index.js",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
-    "test": "node test/verify.test.js",
+    "dev": "vite build && wrangler dev",
+    "dev:worker": "wrangler dev",
+    "dev:web": "vite --port 5173",
+    "build": "vite build",
+    "deploy": "vite build && wrangler deploy",
+    "test": "node --test test/*.test.js",
     "d1:init": "wrangler d1 execute task_db --local --file=./schema.sql",
     "d1:remote": "wrangler d1 execute task_db --remote --file=./schema.sql"
   },
@@ -23,7 +26,25 @@
   ],
   "author": "CF Task Scheduler Contributors",
   "license": "MIT",
+  "dependencies": {
+    "acorn": "^8.14.0"
+  },
   "devDependencies": {
+    "@codemirror/autocomplete": "^6.18.0",
+    "@codemirror/commands": "^6.7.0",
+    "@codemirror/lang-javascript": "^6.2.2",
+    "@codemirror/lang-json": "^6.0.1",
+    "@codemirror/language": "^6.10.0",
+    "@codemirror/state": "^6.5.0",
+    "@codemirror/theme-one-dark": "^6.1.2",
+    "@codemirror/view": "^6.35.0",
+    "@tailwindcss/vite": "^4.0.0",
+    "@vitejs/plugin-vue": "^5.2.0",
+    "codemirror": "^6.0.1",
+    "lucide-vue-next": "^0.469.0",
+    "tailwindcss": "^4.0.0",
+    "vite": "^6.0.0",
+    "vue": "^3.5.13",
     "wrangler": "^3.114.0"
   }
 }

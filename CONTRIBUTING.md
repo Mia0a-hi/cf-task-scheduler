@@ -1,22 +1,27 @@
 # Contributing to CF Task Scheduler
 
-Thank you for your interest in contributing to **CF Task Scheduler**! We welcome bug reports, feature suggestions, documentation improvements, and custom module contributions.
+Thank you for your interest in contributing to **CF Task Scheduler**! We welcome bug reports, feature suggestions, documentation improvements, and custom task modules.
 
 ---
 
-## 🛠️ How to Add a Custom Task Module
+## ⚡ Online JS Scripts vs. Built-in Modules
 
-CF Task Scheduler is built with an extensible module system. If you want to contribute a built-in module for a specific service or automation task:
+- **For most custom JS scripts**: You can write and test JavaScript directly inside the Web Workbench (**在线 JS 脚本** mode or **JS step** inside a multi-step workflow) with zero redeployment.
+- **For repository built-in modules**: Register reusable modules in `src/modules/` following the steps below.
+
+---
+
+## 🛠️ How to Add a Built-in Task Module
 
 ### 1. Create a Module File in `src/modules/`
 
-Create a new file, e.g., `src/modules/my_service.js`:
+Create `src/modules/my_service.js`:
 
 ```javascript
 /**
  * Custom Service Task Module
  */
-export async function runMyService({ env, log, warn, error, notify, fetch, sleep }) {
+export async function runMyService({ env, log, warn, error, http, utils, notify, sleep }) {
   log('Starting custom service task...');
 
   const token = env.API_TOKEN;
@@ -24,20 +29,16 @@ export async function runMyService({ env, log, warn, error, notify, fetch, sleep
     throw new Error('Missing API_TOKEN in task environment variables');
   }
 
-  // 1. Fetch data or trigger external API
-  const response = await fetch('https://api.example.com/v1/check', {
-    headers: { 'Authorization': `Bearer ${token}` }
+  const res = await http.get('https://api.example.com/v1/check', {
+    headers: { Authorization: `Bearer ${token}` }
   });
+  log('API Response:', res.data);
 
-  const data = await response.json();
-  log('API Response:', data);
-
-  // 2. Optional Notification
-  if (env.WEBHOOK_URL) {
-    await notify.wecom(env.WEBHOOK_URL, `Task completed: ${data.status}`);
+  if (env.WECOM_WEBHOOK) {
+    await notify.wecom(env.WECOM_WEBHOOK, `Task completed: ${res.status}`);
   }
 
-  return data;
+  return res.data;
 }
 ```
 
@@ -54,8 +55,8 @@ export const TASK_MODULES = {
     description: 'Daily automated check-in and status monitoring for My Service',
     defaultCron: '0 8 * * *',
     defaultEnv: {
-      API_TOKEN: 'your_token_here',
-      WEBHOOK_URL: ''
+      API_TOKEN: '{{SECRET.MY_API_TOKEN}}',
+      WECOM_WEBHOOK: ''
     },
     run: runMyService
   }
@@ -70,10 +71,11 @@ export const TEMPLATES = {
   my_service: {
     name: 'My Service Daily Check-in',
     cron: '0 8 * * *',
+    mode: 'module',
     description: 'Automated task for My Service',
     env_vars: {
-      API_TOKEN: 'your_token_here',
-      WEBHOOK_URL: ''
+      API_TOKEN: '{{SECRET.MY_API_TOKEN}}',
+      WECOM_WEBHOOK: ''
     },
     script: 'my_service'
   }
@@ -82,19 +84,17 @@ export const TEMPLATES = {
 
 ---
 
-## 🧪 Local Testing
-
-Before submitting a Pull Request, run the automated test suite to ensure everything passes:
+## 🧪 Local Testing & Frontend Build
 
 ```bash
+# Run all offline tests (Node built-in test runner + in-memory SQLite D1)
 npm test
-```
 
-Start the local development server:
-
-```bash
+# Build frontend assets & start local Workers dev server
 npm run dev
 ```
+
+For hot-reloading UI development, run `npm run dev:worker` and `npm run dev:web` in separate terminals.
 
 ---
 
@@ -102,4 +102,4 @@ npm run dev
 
 1. **Zero Hardcoded Secrets**: Ensure that **NO personal tokens, passwords, webhooks, or cookies** are included in your commits.
 2. **Clear Commit Messages**: Use semantic commit messages (e.g. `feat: add custom module for XYZ`, `fix: handle edge case in cron parser`).
-3. **Follow Code Conventions**: Use standard ES Modules syntax and pure async functions.
+3. **Verify Tests & Build**: Ensure both `npm test` and `npm run build` pass before opening a PR.
