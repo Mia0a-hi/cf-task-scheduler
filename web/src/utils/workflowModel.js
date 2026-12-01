@@ -32,6 +32,72 @@ function pairsToObj(pairs = []) {
   return out;
 }
 
+function detectBodyState(bodyVal, headersPairs = []) {
+  const ctPair = (headersPairs || []).find(p => String(p.key || '').trim().toLowerCase() === 'content-type');
+  const ct = String(ctPair?.value || '').toLowerCase();
+
+  if (ct.includes('application/x-www-form-urlencoded')) {
+    if (bodyVal && typeof bodyVal === 'object' && !Array.isArray(bodyVal)) {
+      return {
+        bodyMode: 'form',
+        bodyFormPairs: objToPairs(bodyVal),
+        bodyStr: JSON.stringify(bodyVal, null, 2)
+      };
+    }
+    if (typeof bodyVal === 'string' && bodyVal.trim()) {
+      const formPairs = [];
+      for (const [k, v] of new URLSearchParams(bodyVal).entries()) {
+        formPairs.push({ key: k, value: v });
+      }
+      return {
+        bodyMode: 'form',
+        bodyFormPairs: formPairs,
+        bodyStr: bodyVal
+      };
+    }
+    return { bodyMode: 'form', bodyFormPairs: [], bodyStr: '' };
+  }
+
+  if (bodyVal === undefined || bodyVal === null || bodyVal === '') {
+    return { bodyMode: 'json', bodyFormPairs: [], bodyStr: '' };
+  }
+
+  if (typeof bodyVal === 'object') {
+    return {
+      bodyMode: 'json',
+      bodyFormPairs: objToPairs(Array.isArray(bodyVal) ? {} : bodyVal),
+      bodyStr: JSON.stringify(bodyVal, null, 2)
+    };
+  }
+
+  const str = String(bodyVal);
+  const trimmed = str.trim();
+  const isJsonLike = trimmed.startsWith('{') || trimmed.startsWith('[');
+  return {
+    bodyMode: isJsonLike ? 'json' : 'raw',
+    bodyFormPairs: [],
+    bodyStr: str
+  };
+}
+
+function serializeStepBody(step) {
+  const mode = step.bodyMode || 'json';
+  if (mode === 'form') {
+    const formObj = pairsToObj(step.bodyFormPairs || []);
+    if (Object.keys(formObj).length > 0) return formObj;
+    if (!step.bodyStr?.trim()) return undefined;
+  }
+  if (mode === 'raw') {
+    return step.bodyStr ? String(step.bodyStr) : undefined;
+  }
+  if (!step.bodyStr?.trim()) return undefined;
+  try {
+    return JSON.parse(step.bodyStr);
+  } catch {
+    return step.bodyStr;
+  }
+}
+
 function formatExpectStatus(status) {
   if (status === undefined || status === null || status === '') return '';
   if (Array.isArray(status)) return status.join(', ');
@@ -64,6 +130,8 @@ function createEmptyHttpStep(index = 1, defaults = {}) {
     url: defaults.url !== undefined ? defaults.url : 'https://httpbin.org/get',
     headersPairs: defaults.headersPairs || [],
     queryPairs: defaults.queryPairs || [],
+    bodyMode: defaults.bodyMode || 'json',
+    bodyFormPairs: defaults.bodyFormPairs || [],
     bodyStr: defaults.bodyStr || '',
     extractPairs: defaults.extractPairs || [],
     expectStatus: defaults.expectStatus || '',
@@ -143,15 +211,17 @@ function extractExpectState(exp) {
 function normalizeStepFromRaw(s, idx) {
   const type = (s.type || 'http').toLowerCase();
   const expState = extractExpectState(s.expect);
+  const headersPairs = objToPairs(s.headers);
+  const bodyState = detectBodyState(s.body, headersPairs);
   return {
     _uid: nextStepUid(),
     name: s.name || `step_${idx + 1}`,
     type,
     method: (s.method || 'GET').toUpperCase(),
     url: s.url || '',
-    headersPairs: objToPairs(s.headers),
+    headersPairs,
     queryPairs: objToPairs(s.query),
-    bodyStr: s.body !== undefined ? (typeof s.body === 'string' ? s.body : JSON.stringify(s.body, null, 2)) : '',
+    ...bodyState,
     extractPairs: s.extract && typeof s.extract === 'object'
       ? Object.entries(s.extract).map(([key, rule]) => ({ key, rule: String(rule) }))
       : [],
@@ -243,16 +313,16 @@ export function createDraftFromTask(task = null) {
     steps = rawSteps.map((s, idx) => normalizeStepFromRaw(s, idx));
   } else {
     const expState = extractExpectState(envObj.EXPECT || envObj.expect);
+    const headersPairs = objToPairs(envObj.HEADERS || envObj.headers);
+    const bodyState = detectBodyState(envObj.BODY !== undefined ? envObj.BODY : envObj.body, headersPairs);
     steps = [
       createEmptyHttpStep(1, {
         name: 'request_1',
         method: envObj.METHOD || envObj.method || 'GET',
         url: envObj.URL || envObj.url || 'https://httpbin.org/get',
-        headersPairs: objToPairs(envObj.HEADERS || envObj.headers),
+        headersPairs,
         queryPairs: objToPairs(envObj.QUERY || envObj.query),
-        bodyStr: envObj.BODY !== undefined
-          ? (typeof envObj.BODY === 'string' ? envObj.BODY : JSON.stringify(envObj.BODY, null, 2))
-          : '',
+        ...bodyState,
         ...expState
       })
     ];
@@ -402,8 +472,9 @@ export function buildEnvObjFromDraft(draft) {
     if (Object.keys(headers).length > 0) out.HEADERS = headers;
     const query = pairsToObj(s.queryPairs);
     if (Object.keys(query).length > 0) out.QUERY = query;
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(out.METHOD) && s.bodyStr?.trim()) {
-      try { out.BODY = JSON.parse(s.bodyStr); } catch { out.BODY = s.bodyStr; }
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(out.METHOD)) {
+      const bodyVal = serializeStepBody(s);
+      if (bodyVal !== undefined) out.BODY = bodyVal;
     }
     const exp = parseExpectFromStep(s);
     if (exp) out.EXPECT = exp;
@@ -456,8 +527,9 @@ export function buildEnvObjFromDraft(draft) {
       if (Object.keys(headers).length > 0) base.headers = headers;
       const query = pairsToObj(s.queryPairs);
       if (Object.keys(query).length > 0) base.query = query;
-      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(base.method) && s.bodyStr?.trim()) {
-        try { base.body = JSON.parse(s.bodyStr); } catch { base.body = s.bodyStr; }
+      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(base.method)) {
+        const bodyVal = serializeStepBody(s);
+        if (bodyVal !== undefined) base.body = bodyVal;
       }
       if (s.failOnError === false) base.failOnError = false;
       const ex = {};

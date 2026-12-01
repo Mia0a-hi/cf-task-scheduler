@@ -77,6 +77,7 @@
           <div class="flex flex-col sm:flex-row gap-2">
             <select
               v-model="step.method"
+              @change="onMethodChange(step, idx)"
               class="sm:w-28 px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono font-bold outline-none focus:border-sky-500"
               :class="methodColor(step.method)"
             >
@@ -117,10 +118,11 @@
                 v-if="['POST', 'PUT', 'PATCH', 'DELETE'].includes(step.method)"
                 type="button"
                 @click="setStepTab(step, idx, 'body')"
-                class="px-2.5 py-1.5 rounded-t-lg font-semibold transition cursor-pointer"
+                class="px-2.5 py-1.5 rounded-t-lg font-semibold transition cursor-pointer flex items-center gap-1"
                 :class="getStepTab(step, idx) === 'body' ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-400 border border-b-0 border-slate-200/80 dark:border-slate-700' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'"
               >
-                Body
+                <span>Body ({{ bodyModeLabel(step.bodyMode) }})</span>
+                <span v-if="hasStepBody(step)" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
               </button>
               <button
                 type="button"
@@ -151,13 +153,61 @@
                 :emptyText="lang === 'zh' ? '暂无 URL Query 参数' : 'No query params'"
               />
 
-              <LazyCodeEditor
-                v-else-if="getStepTab(step, idx) === 'body'"
-                v-model="step.bodyStr"
-                language="json"
-                height="115px"
-                maxHeight="220px"
-              />
+              <div v-else-if="getStepTab(step, idx) === 'body'" class="space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div class="inline-flex p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 gap-0.5">
+                    <button
+                      v-for="m in bodyModeOptions"
+                      :key="m.id"
+                      type="button"
+                      @click="setBodyMode(step, m.id)"
+                      class="px-2.5 py-1 rounded-md font-semibold transition cursor-pointer"
+                      :class="(step.bodyMode || 'json') === m.id ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-400 shadow-2xs' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'"
+                    >
+                      {{ m.label }}
+                    </button>
+                  </div>
+                  <div class="flex items-center gap-2 text-slate-400">
+                    <span class="font-mono text-[10px]">
+                      {{ (step.bodyMode || 'json') === 'form' ? 'application/x-www-form-urlencoded' : ((step.bodyMode || 'json') === 'raw' ? 'text/plain' : 'application/json') }}
+                    </span>
+                    <button
+                      v-if="(step.bodyMode || 'json') === 'json' && !step.bodyStr?.trim()"
+                      type="button"
+                      @click="insertJsonBodyExample(step)"
+                      class="px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 font-medium cursor-pointer"
+                    >
+                      {{ lang === 'zh' ? '填入 JSON 示例' : 'Insert JSON' }}
+                    </button>
+                  </div>
+                </div>
+
+                <KeyValueEditor
+                  v-if="step.bodyMode === 'form'"
+                  :items="step.bodyFormPairs || (step.bodyFormPairs = [])"
+                  keyPlaceholder="username"
+                  valPlaceholder="{{USER}}"
+                  :addLabel="lang === 'zh' ? '添加表单字段' : 'Add Form Field'"
+                  :emptyText="lang === 'zh' ? '暂无 x-www-form-urlencoded 表单字段' : 'No form fields'"
+                />
+
+                <textarea
+                  v-else-if="step.bodyMode === 'raw'"
+                  v-model="step.bodyStr"
+                  rows="5"
+                  :placeholder="lang === 'zh' ? '输入原始请求体文本（支持 {' + '{变量}' + '} 占位符）' : 'Enter raw request body text'"
+                  class="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 text-xs font-mono outline-none focus:border-sky-500"
+                ></textarea>
+
+                <LazyCodeEditor
+                  v-else
+                  v-model="step.bodyStr"
+                  language="json"
+                  height="125px"
+                  maxHeight="240px"
+                  :placeholder="'{\n  &quot;key&quot;: &quot;value&quot;\n}'"
+                />
+              </div>
 
               <div v-else class="space-y-3">
                 <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -329,12 +379,94 @@ const toast = useToast();
 const stepTabs = ref({});
 const collapsed = ref({});
 
+const bodyModeOptions = [
+  { id: 'json', label: 'JSON' },
+  { id: 'form', label: 'Form' },
+  { id: 'raw', label: 'Raw' }
+];
+
+function bodyModeLabel(mode) {
+  if (mode === 'form') return 'Form';
+  if (mode === 'raw') return 'Raw';
+  return 'JSON';
+}
+
+function hasStepBody(step) {
+  if (step.bodyMode === 'form') {
+    return (step.bodyFormPairs || []).some(p => String(p.key || '').trim() !== '');
+  }
+  return Boolean(step.bodyStr && String(step.bodyStr).trim());
+}
+
+function syncContentTypeHeader(step, contentTypeValue) {
+  if (!Array.isArray(step.headersPairs)) step.headersPairs = [];
+  const idx = step.headersPairs.findIndex(p => String(p.key || '').trim().toLowerCase() === 'content-type');
+  if (idx >= 0) {
+    step.headersPairs[idx].value = contentTypeValue;
+  } else {
+    step.headersPairs.push({ key: 'Content-Type', value: contentTypeValue });
+  }
+}
+
+function setBodyMode(step, nextMode) {
+  const prevMode = step.bodyMode || 'json';
+  if (prevMode === nextMode) return;
+
+  if (prevMode === 'form' && nextMode === 'json') {
+    const obj = {};
+    for (const p of step.bodyFormPairs || []) {
+      const k = String(p.key || '').trim();
+      if (k) obj[k] = p.value;
+    }
+    if (Object.keys(obj).length > 0) {
+      step.bodyStr = JSON.stringify(obj, null, 2);
+    }
+    syncContentTypeHeader(step, 'application/json');
+  } else if (nextMode === 'form') {
+    if ((!step.bodyFormPairs || step.bodyFormPairs.length === 0) && step.bodyStr?.trim()) {
+      try {
+        const parsed = JSON.parse(step.bodyStr);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          step.bodyFormPairs = Object.entries(parsed).map(([k, v]) => ({ key: k, value: String(v ?? '') }));
+        }
+      } catch {
+        // Keep empty form pairs if existing body wasn't JSON
+      }
+    }
+    if (!Array.isArray(step.bodyFormPairs)) step.bodyFormPairs = [];
+    syncContentTypeHeader(step, 'application/x-www-form-urlencoded');
+  } else if (nextMode === 'raw') {
+    const ctPair = (step.headersPairs || []).find(p => String(p.key || '').trim().toLowerCase() === 'content-type');
+    if (ctPair && String(ctPair.value || '').includes('x-www-form-urlencoded')) {
+      ctPair.value = 'text/plain; charset=utf-8';
+    }
+  } else if (nextMode === 'json') {
+    syncContentTypeHeader(step, 'application/json');
+  }
+
+  step.bodyMode = nextMode;
+}
+
+function insertJsonBodyExample(step) {
+  step.bodyMode = 'json';
+  step.bodyStr = JSON.stringify({ action: 'checkin', date: '{{DATE}}' }, null, 2);
+}
+
+function onMethodChange(step, idx) {
+  const hasBodyMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(step.method);
+  const currentTab = getStepTab(step, idx);
+  if (hasBodyMethod && (currentTab === 'headers' || currentTab === 'query')) {
+    setStepTab(step, idx, 'body');
+  }
+}
+
 function stepKey(step, idx) {
   return step._uid || `idx_${idx}`;
 }
 
 function getStepTab(step, idx) {
-  const raw = stepTabs.value[stepKey(step, idx)] || 'headers';
+  const defaultTab = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(step.method) && hasStepBody(step) ? 'body' : 'headers';
+  const raw = stepTabs.value[stepKey(step, idx)] || defaultTab;
   if (raw === 'body' && !['POST', 'PUT', 'PATCH', 'DELETE'].includes(step.method)) {
     return 'headers';
   }

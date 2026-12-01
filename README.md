@@ -43,7 +43,7 @@
 ## Key Features
 
 - **Unified Split-Pane Workbench**:
-  - **Workflow Orchestration (HTTP & Multi-Step Pipeline)**: Edit single HTTP requests or multi-step pipelines on one canvas with lossless switching. Supports HTTP requests (Headers, Query Params, Body, JSONPath/Regex/Cookie extraction, and assertions), inline JS steps, delays, and notifications, plus automatic Cookie Jar persistence, conditional guards (`when` and `skipIf`), per-step retries, and configurable failure handling (`stop` or `continue`).
+  - **Workflow Orchestration (HTTP & Multi-Step Pipeline)**: Edit single HTTP requests or multi-step pipelines on one canvas with lossless switching. Supports HTTP requests (Headers, Query Params, JSON/Form/Raw Body, JSONPath/Regex/Cookie extraction, and assertions), inline JS steps, delays, and notifications, plus automatic Cookie Jar persistence, conditional guards (`when` and `skipIf`), per-step retries, and configurable failure handling (`stop` or `continue`).
   - **Online JS Sandbox (Zero-Eval)**: Powered by an `acorn` AST interpreter running modern `async/await` JavaScript directly on Cloudflare Workers free tier without `eval()` or `new Function()`. Provides a built-in Cookie Jar HTTP client, crypto and date utilities (`md5`, `sha1`, `sha256`, `hmacSha256`, `hmacSha256Base64`, `today`, `now`, `uuid`, `pickRegex`, `qs`), notification senders, and `sleep`, paired with CodeMirror 6 autocompletion and live JSON formatting.
   - **Built-in Modules**: Fully compatible with repository-registered modules in `src/modules/`.
   - **Sticky 3-Tab Inspector**:
@@ -77,9 +77,14 @@
 
 ---
 
-## Quick Start
+## Quick Start (Step-by-Step Guide)
 
-### 1. Clone & Install
+### Prerequisites
+
+- **Node.js 18+** (`node -v`) and **npm**
+- A **Cloudflare account** (Free tier works cleanly — includes Workers, Cron Triggers, and D1 SQLite)
+
+### Step 1: Clone & Install Dependencies
 
 ```bash
 git clone https://github.com/Mia0a-hi/cf-task-scheduler.git
@@ -87,52 +92,75 @@ cd cf-task-scheduler
 npm install
 ```
 
-### 2. Create & Bind Cloudflare D1
+### Step 2: Create & Bind Cloudflare D1 Database
+
+Authenticate Wrangler with your Cloudflare account and provision the `task_db` database:
 
 ```bash
 npx wrangler login
 npx wrangler d1 create task_db
+```
+
+Wrangler prints a JSON/TOML snippet containing your generated `database_id` (UUID). Copy `wrangler.toml.example` to `wrangler.toml` (`gitignored`) and fill in that `database_id`:
+
+```bash
 cp wrangler.toml.example wrangler.toml
 ```
 
-Fill in `database_id` inside `wrangler.toml`, and optionally configure variables:
-
 ```toml
+[[d1_databases]]
+binding = "DB"
+database_name = "task_db"
+database_id = "<paste-your-d1-database-id-here>"
+
 [vars]
-TIMEZONE = "Asia/Shanghai"
-MAX_LOG_RETENTION_DAYS = "30"
+TIMEZONE = "Asia/Shanghai"       # Default IANA timezone (DST-aware)
+MAX_LOG_RETENTION_DAYS = "30"    # Auto-purge execution logs older than 30 days
 ```
 
-> [!TIP]
-> For production deployments, bind dedicated signing/encryption keys via Wrangler Secrets instead of relying on auto-generated D1 fallback keys:
-> ```bash
-> npx wrangler secret put JWT_SECRET
-> npx wrangler secret put ENCRYPTION_KEY
-> ```
-
-### 3. Initialize D1 & Run Locally
+### Step 3: Initialize Local Schema & Run Locally
 
 ```bash
-# Initialize local D1 schema
+# 1. Create tables in your local simulated D1 database
 npm run d1:init
 
-# Build frontend & start Wrangler dev server (http://127.0.0.1:8787)
+# 2. Build the Vue frontend and start the local Worker dev server (http://127.0.0.1:8787)
 npm run dev
 ```
 
-On first visit, the console guides you through creating your master administrator account and seeds a starter health-check task.
+Open `http://127.0.0.1:8787` in your browser. On first visit, you will be guided through creating your administrator account and seeded with a sample health-check task.
 
-> For hot-reloading UI development, run `npm run dev:worker` in one terminal and `npm run dev:web` in another (`http://localhost:5173` proxies `/api` to `8787`).
+> [!NOTE]
+> For active frontend hot-reloading, run `npm run dev:worker` in Terminal 1 (`127.0.0.1:8787`) and `npm run dev:web` in Terminal 2 (`localhost:5173`, which automatically proxies `/api` to `8787`).
 
-### 4. Deploy to Cloudflare
+### Step 4: Configure Production Secrets & Deploy to Cloudflare
+
+Before deploying to production, bind dedicated cryptographic secrets via Wrangler (recommended instead of relying on auto-generated D1 fallback keys):
 
 ```bash
-# Initialize remote D1 schema (first-time deployment)
-npm run d1:remote
+# Signing key for HMAC-SHA256 JWT sessions & IP rate-limit hashing
+npx wrangler secret put JWT_SECRET
 
-# Build frontend & deploy Worker + Assets
+# Master key for AES-256-GCM encryption of your Secrets Vault
+npx wrangler secret put ENCRYPTION_KEY
+
+# Optional: emergency recovery key to bypass login burst cooldowns from a brand-new IP
+npx wrangler secret put RECOVERY_KEY
+```
+
+Then initialize the remote D1 schema (first deployment only) and deploy both the Worker and Vue static assets:
+
+```bash
+npm run d1:remote
 npm run deploy
 ```
+
+### Step 5: Post-Deployment Console Setup
+
+1. **Create Admin Account**: Open your deployed `*.workers.dev` URL and initialize your username & password (`>= 8` characters).
+2. **Store Tokens Safely**: Open **Settings → Encrypted Secrets** and save your API keys or webhook URLs (e.g. `WECOM_KEY`), then reference them as `{{SECRET.WECOM_KEY}}` in tasks.
+3. **Configure Alerts & Anti-Lockout Security**: Under **Settings → Global Alerts** you can set a fallback notification channel; under **Settings → Account & Password** you can customize IP rate-limit thresholds or set a Web Emergency Recovery Key.
+4. **Create & Dry-Run Your First Task**: Click **New Task**, configure a `GET` or `POST` request (supports **JSON**, **Form urlencoded**, and **Raw Text** bodies), or write an inline JS script. Always click **Test Run (Dry Run)** (`Ctrl + Enter`) first to verify status codes and JSONPath extractions before enabling the Cron schedule.
 
 ---
 
@@ -187,7 +215,7 @@ For task configuration guides and custom module instructions, see [examples/READ
 ### 核心特性
 
 - **统一拆分工作台 (Unified Split-Pane Workbench)**：
-  - **流程编排（单步 HTTP 与多步流水线）**：在同一画布上统一管理单步 HTTP 与多步 `STEPS` 流水线，支持在「单步 HTTP」与「多步工作流」之间无损切换。内置 HTTP 请求（含请求头、Query 参数、请求体、JSONPath/正则/Cookie 提取与多维度断言）、JS 脚本、延时等待与消息通知四种步骤类型，具备自动 Cookie Jar 传递、条件分支（`when` 与 `skipIf`）、单步重试以及失败中断或跳过容错策略。
+  - **流程编排（单步 HTTP 与多步流水线）**：在同一画布上统一管理单步 HTTP 与多步 `STEPS` 流水线，支持在「单步 HTTP」与「多步工作流」之间无损切换。内置 HTTP 请求（含请求头、Query 参数、JSON / Form 表单 / 原始文本请求体、JSONPath 与正则与 Cookie 提取以及多维度断言）、JS 脚本、延时等待与消息通知四种步骤类型，具备自动 Cookie Jar 传递、条件分支（`when` 与 `skipIf`）、单步重试以及失败中断或跳过容错策略。
   - **在线 JS 脚本沙盒（零 `eval` 运行）**：基于 `acorn` AST 解释执行的轻量沙盒，无需本地修改代码或重新部署即可在线编写现代 `async/await` JS 脚本。内置自动管理 Cookie 的 HTTP 客户端、常用加解密与时间工具集（支持 MD5、SHA 系列哈希、HMAC-SHA256 签名、日期时间格式化、正则提取及参数拼接）、多渠道通知接口与延时函数，同时提供 JS 与 SDK 联合自动补全和 JSON 实时校验格式化。
   - **内置扩展模块 (Built-in Module)**：完全兼容 `src/modules/` 本地模块化任务注册机制。
   - **右栏 3-Tab 实时调试面板 (Sticky Inspector)**：
@@ -212,38 +240,91 @@ For task configuration guides and custom module instructions, see [examples/READ
 
 ---
 
-### 快速开始
+### 快速开始（详细教程）
 
-1. **安装与绑定 D1 数据库**
+#### 准备工作
+- 安装 **Node.js 18+**（运行 `node -v` 验证）与 **npm**
+- 拥有一个 **Cloudflare 账号**（免费版即包含 Workers、Cron Triggers 与 D1 SQLite，足以满足个人日常任务调度）
+
+#### 第 1 步：克隆仓库并安装依赖
 
 ```bash
 git clone https://github.com/Mia0a-hi/cf-task-scheduler.git
 cd cf-task-scheduler
 npm install
+```
 
+#### 第 2 步：创建并绑定 Cloudflare D1 数据库
+
+登录 Wrangler 并创建名为 `task_db` 的 D1 数据库：
+
+```bash
 npx wrangler login
 npx wrangler d1 create task_db
+```
+
+执行后终端会打印一段配置信息，复制其中的 `database_id`（UUID）。接着复制配置模板生成 `wrangler.toml`（已加入 `.gitignore`，不会误提交个人 ID）：
+
+```bash
 cp wrangler.toml.example wrangler.toml
 ```
 
-在 `wrangler.toml` 中填入 `database_id`，并在生产环境建议通过 `wrangler secret put` 绑定固定密钥：
+编辑 `wrangler.toml`，填入刚才复制的 `database_id` 与默认环境变量：
 
-```bash
-npx wrangler secret put JWT_SECRET
-npx wrangler secret put ENCRYPTION_KEY
+```toml
+[[d1_databases]]
+binding = "DB"
+database_name = "task_db"
+database_id = "<替换为你的 D1 database_id>"
+
+[vars]
+TIMEZONE = "Asia/Shanghai"       # 系统默认 IANA 时区（支持夏令时）
+MAX_LOG_RETENTION_DAYS = "30"    # 执行日志自动保留天数
 ```
 
-2. **本地调试与线上部署**
+#### 第 3 步：初始化本地数据库并运行预览
 
 ```bash
-# 初始化本地 D1 表结构并启动本地预览 (http://127.0.0.1:8787)
+# 1. 初始化本地模拟 D1 表结构
 npm run d1:init
-npm run dev
 
-# 初始化远程 D1 表结构并部署到 Cloudflare Workers
+# 2. 打包 Vue 控制台并启动本地 Worker 服务 (http://127.0.0.1:8787)
+npm run dev
+```
+
+打开浏览器访问 `http://127.0.0.1:8787`，首次进入会看到「系统初始化」引导页，创建管理员账号密码后即可进入控制台。
+
+> [!NOTE]
+> 如需开发前端热更新，可在两个终端分别执行 `npm run dev:worker`（8787 端口提供后端 API）与 `npm run dev:web`（`http://localhost:5173` 自动将 `/api` 代理至 8787）。
+
+#### 第 4 步：绑定生产密钥并部署到 Cloudflare
+
+生产环境强烈建议绑定独立密钥（若未配置，系统会在 D1 `settings` 表自动生成随机兜底密钥，但绑定 Wrangler Secret 安全性更高）：
+
+```bash
+# 用于签发管理员会话 JWT 与登录 IP 限流哈希（建议输入 32 位以上随机字符串）
+npx wrangler secret put JWT_SECRET
+
+# 用于 AES-256-GCM 加密 Secrets 凭据库的主密钥
+npx wrangler secret put ENCRYPTION_KEY
+
+# 可选：应急恢复密钥，在全新 IP 遭遇大规模突发限流冷却时也可应急登录
+npx wrangler secret put RECOVERY_KEY
+```
+
+随后初始化远程 D1 表结构（仅首次部署需要执行一次）并发布到 Cloudflare：
+
+```bash
 npm run d1:remote
 npm run deploy
 ```
+
+#### 第 5 步：部署后控制台上手指南
+
+1. **创建管理员账号**：打开部署完成后的 `*.workers.dev` 域名，设置管理员用户名与不少于 8 位的强密码。
+2. **托管敏感密钥**：进入 **系统设置 → 加密凭据库** 保存 Webhook 地址、API Token 等，任务中通过 `{{SECRET.KEY}}` 引用，日志与追踪记录会自动脱敏。
+3. **配置告警与防锁死策略**：在 **系统设置 → 全局告警通知** 配置兜底失败提醒；在 **系统设置 → 账号与安全** 可随时调整防爆破阈值、一键清空被锁 IP 或设置 Web 应急恢复密钥。
+4. **新建并试跑首个任务**：点击 **新建任务**，切换请求方法为 `POST` 时画布会自动打开 **Body 请求体面板**（支持 `JSON`、`Form` 表单、`Raw` 文本三种模式），建议先点击右上角 **试跑调试**（`Ctrl + Enter`）验证状态码、提取字段及通知结果后再启用 Cron 定时调度。
 
 更多任务编排范例与扩展模块开发说明，请参阅 [examples/README.md](./examples/README.md) 与 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 

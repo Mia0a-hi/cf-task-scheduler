@@ -83,4 +83,39 @@ test('workflowModel: preserves multi-channel webhooks, query params, multi-statu
   assert.equal(exported.version, 2);
   assert.equal(exported.tasks.length, 1);
   assert.equal(exported.tasks[0].name, 'Complex Workflow');
+
+  // Form (x-www-form-urlencoded) and JSON single-HTTP POST round-trip
+  const postJsonTask = {
+    name: 'POST JSON Task',
+    cron: '0 8 * * *',
+    mode: 'http',
+    script: 'http',
+    env_vars: JSON.stringify({
+      URL: 'https://api.example.com/post',
+      METHOD: 'POST',
+      BODY: { action: 'sync', count: 3 }
+    })
+  };
+  const postJsonDraft = createDraftFromTask(postJsonTask);
+  assert.equal(postJsonDraft.steps[0].bodyMode, 'json');
+  assert.match(postJsonDraft.steps[0].bodyStr, /"action": "sync"/);
+
+  const postFormTask = {
+    name: 'POST Form Task',
+    cron: '0 8 * * *',
+    mode: 'http',
+    script: 'http',
+    env_vars: JSON.stringify({
+      URL: 'https://api.example.com/form',
+      METHOD: 'POST',
+      HEADERS: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      BODY: { user: 'alice', token: 'abc' }
+    })
+  };
+  const postFormDraft = createDraftFromTask(postFormTask);
+  assert.equal(postFormDraft.steps[0].bodyMode, 'form');
+  assert.equal(postFormDraft.steps[0].bodyFormPairs.length, 2);
+  const rebuiltForm = buildEnvObjFromDraft(postFormDraft);
+  assert.deepEqual(rebuiltForm.BODY, { user: 'alice', token: 'abc' });
+  assert.equal(rebuiltForm.HEADERS['Content-Type'], 'application/x-www-form-urlencoded');
 });

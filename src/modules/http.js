@@ -374,6 +374,45 @@ function parseHeadersInput(raw) {
   return {};
 }
 
+function getHeaderCaseInsensitive(headers, name) {
+  const lower = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers || {})) {
+    if (k.toLowerCase() === lower) return String(v || '');
+  }
+  return '';
+}
+
+function applyRequestBody(options, rawBody, method) {
+  if (rawBody === undefined || rawBody === null || rawBody === '') return;
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return;
+
+  const existingCt = getHeaderCaseInsensitive(options.headers, 'content-type').toLowerCase();
+  if (typeof rawBody === 'object') {
+    if (existingCt.includes('application/x-www-form-urlencoded')) {
+      const params = new URLSearchParams();
+      for (const [k, v] of Object.entries(rawBody)) {
+        params.set(k, typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v ?? ''));
+      }
+      options.body = params.toString();
+    } else {
+      options.body = JSON.stringify(rawBody);
+      if (!existingCt) {
+        options.headers['Content-Type'] = 'application/json';
+      }
+    }
+    return;
+  }
+
+  const textBody = String(rawBody);
+  options.body = textBody;
+  if (!existingCt) {
+    const trimmed = textBody.trim();
+    options.headers['Content-Type'] = (trimmed.startsWith('{') || trimmed.startsWith('['))
+      ? 'application/json'
+      : 'text/plain; charset=utf-8';
+  }
+}
+
 function redactObject(value, sensitiveValues) {
   if (value === null || value === undefined) return value;
   if (typeof value === 'string') {
@@ -631,12 +670,7 @@ export async function runHttp(ctx) {
               signal: AbortSignal.timeout(stepTimeout)
             };
 
-            if (rawBody !== undefined && rawBody !== '' && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-              options.body = typeof rawBody === 'object' ? JSON.stringify(rawBody) : String(rawBody);
-              if (!options.headers['Content-Type'] && !options.headers['content-type']) {
-                options.headers['Content-Type'] = 'application/json';
-              }
-            }
+            applyRequestBody(options, rawBody, method);
 
             trace.request = {
               method,
@@ -836,16 +870,11 @@ export async function runHttp(ctx) {
 
   const options = {
     method,
-    headers: parsedHeaders,
+    headers: { ...parsedHeaders },
     signal: AbortSignal.timeout(reqTimeout)
   };
 
-  if (body !== undefined && body !== '' && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-    options.body = typeof body === 'object' ? JSON.stringify(body) : String(body);
-    if (!options.headers['Content-Type'] && !options.headers['content-type']) {
-      options.headers['Content-Type'] = 'application/json';
-    }
-  }
+  applyRequestBody(options, body, method);
 
   const startTime = Date.now();
   const resp = await fetch(url, options);
@@ -911,7 +940,8 @@ export async function runHttp(ctx) {
         request: {
           method,
           url: redactLogText(url, sensitiveValues),
-          headers: redactObject(parsedHeaders, sensitiveValues)
+          headers: redactObject(options.headers, sensitiveValues),
+          bodyPreview: options.body ? redactLogText(options.body, sensitiveValues).slice(0, 800) : ''
         },
         response: {
           status: resp.status,

@@ -348,6 +348,38 @@ test('runner: step.query interpolation, multi-status expect, dynamic token redac
     assert.doesNotMatch(trigRes.output, /top_secret_abc/);
     assert.match(trigRes.output, /"q":"\{\{SECRET\.TEST_SEC\}\}"/);
     assert.match(trigRes.output, /"p":"\{\{SECRET\.TEST_SEC\}\}"/);
+
+    // POST JSON body & application/x-www-form-urlencoded body serialization in single HTTP mode
+    const jsonPostRes = await executeScript(
+      'http',
+      {
+        URL: 'https://example.com/submit',
+        METHOD: 'POST',
+        BODY: { item: 'alpha', count: 2 }
+      },
+      {},
+      { mode: 'http', fetch: mockFetch }
+    );
+    assert.equal(jsonPostRes.success, true);
+    const jsonCall = calls.find(c => c.url === 'https://example.com/submit' && c.method === 'POST' && c.body?.includes('"item"'));
+    assert.ok(jsonCall);
+    assert.equal(jsonPostRes.stepsTrace[0].request.headers['Content-Type'], 'application/json');
+    assert.match(jsonPostRes.stepsTrace[0].request.bodyPreview, /"item":"alpha"/);
+
+    const formPostRes = await executeScript(
+      'http',
+      {
+        URL: 'https://example.com/submit',
+        METHOD: 'POST',
+        HEADERS: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        BODY: { user: 'alice', action: 'checkin' }
+      },
+      {},
+      { mode: 'http', fetch: mockFetch }
+    );
+    assert.equal(formPostRes.success, true);
+    const formCall = calls.find(c => c.body === 'user=alice&action=checkin');
+    assert.ok(formCall, 'Expected x-www-form-urlencoded serialized body');
   } finally {
     globalThis.fetch = origFetch;
   }
