@@ -5,7 +5,7 @@
 | 范例 / 指南 | 适用场景 | 核心能力 |
 | :--- | :--- | :--- |
 | [1. 简单 HTTP 请求](./1-json-simple/README.md) | 单接口保活、心跳探测、固定频率报时推送 | 可视化 URL/Method/Headers 表单、断言校验 (`EXPECT`)、时间占位符 |
-| [2. 混合多步工作流](./2-json-complex/README.md) | 先登录/拿 Nonce 再签到、多接口串联、条件跳过 | `STEPS` 混合步骤 (`http` / `js` / `delay` / `notify`)、自动 Cookie Jar、JSONPath 变量拾取器、`when`/`skipIf` 分支与单步重试 |
+| [2. 混合多步工作流](./2-json-complex/README.md) | 先登录/拿 Nonce 再签到、多接口串联、条件跳过 | `STEPS` 多步流程（HTTP、JS、延时、通知）、自动 Cookie Jar、JSONPath 变量拾取器、`when`/`skipIf` 分支与单步重试 |
 | [3. 在线 JS 与自定义模块](./3-js-complex/README.md) | 复杂加密签名、多接口聚合、任意控制流 | 零 `eval` 的 **在线 JS 沙盒**（实时编辑 + 试跑）与 `src/modules/` 扩展模块 |
 | [Webhook 通知与触发器规范](./WEBHOOK_SUPPORT.md) | 任务结果推送 & CI/GitHub 外部回调触发 | 原生支持 **企业微信、飞书、iOS Bark、Telegram、通用 JSON Webhook**，以及 `/api/trigger/:id` 入站触发器 |
 

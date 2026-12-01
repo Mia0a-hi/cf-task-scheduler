@@ -28,6 +28,9 @@
 ### Master-Detail Audit Logs & Per-Step Trace
 ![Execution Logs](docs/images/logs-split.png)
 
+### Security Settings, Anti-Lockout Policy & Recovery Key
+![Security Settings](docs/images/settings-security.png)
+
 <details>
 <summary>Administrator Sign-In Console (PBKDF2-SHA256 Auth)</summary>
 
@@ -40,13 +43,13 @@
 ## Key Features
 
 - **Unified Split-Pane Workbench**:
-  - **Workflow Orchestration (`HTTP / Multi-Step Workflow`)**: Seamlessly edit single HTTP requests or multi-step `STEPS` pipelines on one canvas. Supports `http` (with Headers, Query Params, Body, JSONPath/Regex/Cookie extraction, and assertions), `js`, `delay`, and `notify` steps, built-in **Cookie Jar**, `when` / `skipIf` conditional branching, per-step retries, and error tolerance (`stop` / `continue`).
-  - **Online JS Sandbox (`Zero-Eval`)**: Powered by an `acorn` AST interpreter that runs modern `async/await` JavaScript inside Cloudflare Workers free tier without `eval()` or `new Function()`. Built-in `http` (with Cookie Jar), `utils` (`md5`, `sha1`, `sha256`, `hmacSha256`, `hmacSha256Base64`, `today`, `now`, `uuid`, `pickRegex`, `qs`), `notify`, and `sleep`, with combined JS + SDK autocompletion and live JSON formatting.
+  - **Workflow Orchestration (HTTP & Multi-Step Pipeline)**: Edit single HTTP requests or multi-step pipelines on one canvas with lossless switching. Supports HTTP requests (Headers, Query Params, Body, JSONPath/Regex/Cookie extraction, and assertions), inline JS steps, delays, and notifications, plus automatic Cookie Jar persistence, conditional guards (`when` and `skipIf`), per-step retries, and configurable failure handling (`stop` or `continue`).
+  - **Online JS Sandbox (Zero-Eval)**: Powered by an `acorn` AST interpreter running modern `async/await` JavaScript directly on Cloudflare Workers free tier without `eval()` or `new Function()`. Provides a built-in Cookie Jar HTTP client, crypto and date utilities (`md5`, `sha1`, `sha256`, `hmacSha256`, `hmacSha256Base64`, `today`, `now`, `uuid`, `pickRegex`, `qs`), notification senders, and `sleep`, paired with CodeMirror 6 autocompletion and live JSON formatting.
   - **Built-in Modules**: Fully compatible with repository-registered modules in `src/modules/`.
   - **Sticky 3-Tab Inspector**:
-    1. **Debugger & Trace**: One-click **Test Run** (`Ctrl + Enter`), step-level **Run to here** (`stopAfterStepIndex`), Webhook payload simulation (`TRIGGER_QUERY` / `TRIGGER_PAYLOAD`), and an interactive **JSON Tree Picker** to generate JSONPath extraction rules in one click.
-    2. **Env Vars**: Bidirectional form/JSON editing with quick copy for global secrets.
-    3. **Schedule & Config**: Instant client-side Cron preview (with DST awareness), enable/pause toggle, timeout/retry thresholds, per-task notification channels, and **External Webhook Trigger URLs** (`POST/GET /api/trigger/:id`).
+    1. **Debugger & Trace**: One-click **Test Run** (`Ctrl + Enter`), step-level **Run to here** (`stopAfterStepIndex`), Webhook payload simulation (`TRIGGER_QUERY` and `TRIGGER_PAYLOAD`), and an interactive **JSON Tree Picker** to generate JSONPath extraction rules in one click.
+    2. **Env Vars**: Bidirectional form and JSON editing with quick copy for global secrets.
+    3. **Schedule & Config**: Instant client-side Cron preview (with DST awareness), active toggle, timeout and retry thresholds, per-task notification channels, and **External Webhook Trigger URLs** (`POST` or `GET` `/api/trigger/:id`).
 
 - **Security & Secrets Vault**:
   - Passwords hashed with Web Crypto `PBKDF2-SHA256` (100,000 iterations + per-user random salt, auto-upgrading legacy v1 hashes).
@@ -184,28 +187,28 @@ For task configuration guides and custom module instructions, see [examples/READ
 ### 核心特性
 
 - **统一拆分工作台 (Unified Split-Pane Workbench)**：
-  - **流程编排 (`HTTP / Multi-Step Workflow`)**：在同一画布上统一管理单步 HTTP 与多步 `STEPS` 流水线，支持在 **「单步 HTTP ⇄ 多步工作流」** 之间无损转换。支持 `http`（含 Headers、Query 参数、Body、JSONPath/Regex/Cookie 提取与多维度断言）、`js`、`delay`、`notify` 四种步骤类型，内置自动 **Cookie Jar**、`when` / `skipIf` 条件表达式、单步重试与失败容错 (`stop` / `continue`)。
-  - **在线 JS 脚本沙盒 (`Zero-Eval Sandbox`)**：基于 `acorn` AST 解释执行的轻量沙盒，无需本地修改代码或重新部署即可在线编写现代 `async/await` JS 脚本。内置 `http`（带 CookieJar）、`utils`（`md5` / `sha1` / `sha256` / `hmacSha256` / `hmacSha256Base64` / `today` / `now` / `uuid` / `pickRegex` / `qs`）、`notify`、`sleep`，支持 JS 原生与 SDK 联合自动补全以及 JSON 实时校验格式化。
-  - **内置扩展模块 (`Built-in Module`)**：完全兼容 `src/modules/` 本地模块化任务注册机制。
-  - **右栏 3-Tab 实时调试面板 (`Sticky Inspector`)**：
-    1. **调试与追踪**：支持 **「试跑调试」** (`Ctrl + Enter`)、单卡 **「试跑至此」** (`stopAfterStepIndex`)、Webhook 入参模拟 (`TRIGGER_QUERY` / `TRIGGER_PAYLOAD`)，以及 **交互式 JSON 树形拾取器 (`JsonTreePicker`)**（悬停点击响应字段直接生成 `extract` 提取规则）。
-    2. **环境变量 (`ENV`)**：支持可视化键值对、嵌套 JSON 编辑器与全局凭据一键复制引用。
-    3. **调度与配置**：本地即时预览 Cron 触发时间（支持夏令时）、任务启用开关、超时/重试阈值、任务级通知渠道以及 **外部 Webhook 入站触发器 (`POST/GET /api/trigger/:id`)**。
+  - **流程编排（单步 HTTP 与多步流水线）**：在同一画布上统一管理单步 HTTP 与多步 `STEPS` 流水线，支持在「单步 HTTP」与「多步工作流」之间无损切换。内置 HTTP 请求（含请求头、Query 参数、请求体、JSONPath/正则/Cookie 提取与多维度断言）、JS 脚本、延时等待与消息通知四种步骤类型，具备自动 Cookie Jar 传递、条件分支（`when` 与 `skipIf`）、单步重试以及失败中断或跳过容错策略。
+  - **在线 JS 脚本沙盒（零 `eval` 运行）**：基于 `acorn` AST 解释执行的轻量沙盒，无需本地修改代码或重新部署即可在线编写现代 `async/await` JS 脚本。内置自动管理 Cookie 的 HTTP 客户端、常用加解密与时间工具集（支持 MD5、SHA 系列哈希、HMAC-SHA256 签名、日期时间格式化、正则提取及参数拼接）、多渠道通知接口与延时函数，同时提供 JS 与 SDK 联合自动补全和 JSON 实时校验格式化。
+  - **内置扩展模块 (Built-in Module)**：完全兼容 `src/modules/` 本地模块化任务注册机制。
+  - **右栏 3-Tab 实时调试面板 (Sticky Inspector)**：
+    1. **调试与追踪**：支持 **「试跑调试」**（`Ctrl + Enter`）、单卡 **「试跑至此」**（`stopAfterStepIndex`）、Webhook 入参模拟（`TRIGGER_QUERY` 与 `TRIGGER_PAYLOAD`），以及交互式 **JSON 树形拾取器**（悬停点击响应字段即可自动生成提取规则）。
+    2. **环境变量 (ENV)**：支持可视化键值对、嵌套 JSON 编辑器与全局凭据一键复制引用。
+    3. **调度与配置**：本地即时预览 Cron 触发时间（支持夏令时）、任务启用开关、超时及重试阈值、任务级通知渠道以及外部 Webhook 入站触发器（支持 `POST` 与 `GET` 请求）。
 
 - **安全与加密体系 (Security & Secrets Vault)**：
   - 密码存储采用 Web Crypto API `PBKDF2-SHA256`（100,000 次迭代 + 独立随机盐，自动升级旧版哈希）。
-  - **防恶意锁死（Anti-Lockout DoS）登录保护**：按客户端 IP 独立限流 + 分布式突发冷却（支持在 **系统设置 -> 账号与安全** 可视化配置阈值与一键清空锁定记录），完全不影响管理员在其他 IP 正常登录；已登录浏览器自动签发 `trusted_device` HttpOnly 凭据，且支持在 Web 端设置 PBKDF2 加密存储的紧急恢复密钥（同时兼容 Wrangler Secret `RECOVERY_KEY`），彻底避免“无限 5 分钟锁定”。
-  - 会话采用 **HMAC-SHA256 JWT + HttpOnly Cookie**，支持改密或点击「下线所有设备」后递增 `token_version` 即时作废全端旧会话。
-  - **全局加密凭据库 (`AES-256-GCM`)**：通过 `{{SECRET.KEY}}` 安全引用密钥，日志与步骤时间线自动脱敏配置密钥以及步骤运行中动态提取的 Session Token / Cookie。
-  - 强化 SSRF 防护，出站请求、JS 沙盒 `fetch` 与 Webhook 推送统一拦截回环地址、内网 IPv4/IPv6 网段、数字/十六进制混淆 IP 与云元数据地址。
+  - **防恶意锁死（Anti-Lockout DoS）登录保护**：按客户端 IP 独立限流并支持全站突发冷却保护（可在 **系统设置 -> 账号与安全** 实时调整策略并一键清空锁定记录），不影响管理员在其他 IP 正常登录；已登录浏览器自动签发 `trusted_device` HttpOnly 凭据，且支持在 Web 端设置 PBKDF2 加密存储的应急恢复密钥（同时兼容 Wrangler Secret `RECOVERY_KEY`），避免被恶意请求触发无限锁定。
+  - 会话采用 **HMAC-SHA256 JWT + HttpOnly Cookie**（严格区分 `session` 与 `trusted_device` 令牌类型），支持修改密码或点击「下线所有设备」后递增 `token_version` 即时作废全端旧会话。
+  - **全局加密凭据库 (`AES-256-GCM`)**：通过 `{{SECRET.KEY}}` 安全引用密钥，日志与步骤时间线自动脱敏配置密钥以及步骤运行中动态提取的敏感令牌和 Cookie（外部触发入参隔离不参与密钥解析）。
+  - 强化 SSRF 防护，出站请求、JS 沙盒 `fetch` 与 Webhook 推送统一拦截回环地址、内网 IPv4 及 IPv4-mapped IPv6 地址段、数字/十六进制混淆 IP 与云元数据端点。
 
 - **全局告警与双向 Webhook**：
   - 原生支持 **企业微信 (WeCom)**、**飞书 (Feishu)**、**iOS Bark**、**Telegram Bot** 与 **通用 JSON Webhook**，并可在「系统设置」配置 **全局默认告警通道**。
-  - 支持外部系统通过 `X-Trigger-Token`、`Authorization: Bearer` 或 `?token=...` 触发 `/api/trigger/:id`，自动向任务上下文注入 `env.TRIGGER_QUERY` 与 `env.TRIGGER_PAYLOAD`（JSON / 表单 / 文本）。
+  - 支持外部系统通过 `X-Trigger-Token`、`Authorization: Bearer` 或 `?token=...` 触发 `/api/trigger/:id`，自动向任务上下文注入 `env.TRIGGER_QUERY` 与 `env.TRIGGER_PAYLOAD`（支持 JSON、表单及纯文本，单次上限 64KB）。
 
 - **高精 Cron 调度、深色模式与分栏审计日志**：
-  - 完整支持 Vixie 5 段式 Cron 语法（含 DOM/DOW 并集语义、`*/n`、`a-b/n`、命名月份 `JAN–DEC` 与命名星期 `MON–FRI`）及 IANA 时区夏令时（DST）自动校准。
-  - 支持浅色/深色模式切换与中/英双语即时切换；执行日志页采用 **Master-Detail 分栏视图**，支持关键词检索、自动刷新、按任务/状态/触发方式筛选以及完整分步时间线追踪。
+  - 完整支持 Vixie 5 段式 Cron 语法（含 DOM/DOW 并集语义、步进区间、英文缩写月份与星期）及 IANA 时区夏令时（DST）自动校准。
+  - 支持浅色与深色模式切换、中英双语即时切换；执行日志页采用 **Master-Detail 分栏视图**，支持关键词检索、自动刷新、按任务/状态/触发方式筛选以及完整分步时间线追踪。
 
 ---
 

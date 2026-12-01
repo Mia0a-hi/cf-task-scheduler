@@ -11,7 +11,7 @@
 ### 方式 1：工作台「通知渠道」面板配置（推荐）
 
 在工作流画布底部的 **「通知渠道」** 区域可直接勾选与填写：
-- **通知渠道 (`WEBHOOK_TYPE`)**：`wecom`（企业微信）/ `feishu`（飞书机器人）/ `bark`（iOS Bark）/ `generic`（通用 JSON POST）
+- **通知渠道 (`WEBHOOK_TYPE`)**：支持企业微信（`wecom`）、飞书机器人（`feishu`）、iOS Bark（`bark`）、Telegram Bot（`telegram`）与通用 JSON POST（`generic`）
 - **Webhook URL (`WEBHOOK_URL`)**：支持直接填写地址，或引用加密凭据 `{{SECRET.WECOM_URL}}`
 - **成功也通知 (`NOTIFY_ALWAYS`)**：默认仅在任务失败或显式触发 `notify` 步骤时推送，勾选后成功与失败均推送
 
@@ -75,4 +75,4 @@ await notify.generic(env.CUSTOM_HOOK, { status: 'ok', date: utils.today() });
   1. Query 参数：`?token=<trigger_token>`
   2. 请求头：`X-Trigger-Token: <trigger_token>`
   3. Bearer 头：`Authorization: Bearer <trigger_token>`
-- **入参透传**：外部请求的 Query 参数会注入 `env.TRIGGER_QUERY`，POST 请求体（上限 32KB，自动解析 JSON 或保留文本）会注入 `env.TRIGGER_PAYLOAD`，日志标记触发类型为 `webhook`。
+- **入参透传**：外部请求的 Query 参数会注入 `env.TRIGGER_QUERY`，POST 请求体（上限 64KB，自动解析 JSON 或保留文本）会注入 `env.TRIGGER_PAYLOAD`，日志标记触发类型为 `webhook`。

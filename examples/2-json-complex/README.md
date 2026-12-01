@@ -13,7 +13,7 @@
 
 ### 1. 支持的 4 种混合步骤类型 (`type`)
 - **`http`**：发起 HTTP 请求，支持 `url`、`method`、`headers`、`query`、`body`、`extract` 变量提取、`expect` 断言。
-- **`js`**：在无 `eval` 的轻量 JS 沙盒中执行代码片段，可直接读取 `vars`（上游提取的所有变量）、`env`、`utils`（`md5`/`sha256`/`hmacSha256` 等）并返回对象自动合入 `vars`。
+- **`js`**：在无 `eval` 的轻量 JS 沙盒中执行代码片段，可直接读取 `vars`（上游提取的所有变量）、`env`、`utils`（支持 MD5、SHA256、HMAC-SHA256 等工具函数）并返回对象自动合入 `vars`。
 - **`delay`**：等待指定毫秒数（`delayMs` 或 `ms`，单次上限 10000ms）用于接口限流避让。
 - **`notify`**：主动向配置的 Webhook 推送模板消息（支持 `channel`、`target`、`message`）。
 

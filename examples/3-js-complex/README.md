@@ -6,7 +6,7 @@
 
 ## ✨ 推荐方式：直接在线编写 JS 脚本（免重新部署）
 
-从 v2 开始，你可以直接在 Web 控制台的 **「新建任务」$\rightarrow$「在线 JS 脚本」**（或在工作流 `STEPS` 中添加 **`+ JS 脚本`** 步骤）直接编写异步 JavaScript，内置 `http`（带 Cookie Jar）、`utils`（`md5` / `sha256` / `hmacSha256`）、`notify`、`env`、`sleep` 和 `log`，点 **「试跑调试」** 即可实时看到结果，无需每次修改都重新 `wrangler deploy`。
+从 v2 开始，你可以直接在 Web 控制台的 **「新建任务」→「在线 JS 脚本」**（或在工作流 `STEPS` 中添加 **`+ JS 脚本`** 步骤）直接编写异步 JavaScript，内置 `http`（带 Cookie Jar）、`utils`（支持 MD5、SHA256、HMAC-SHA256 等）、`notify`、`env`、`sleep` 和 `log`，点 **「试跑调试」** 即可实时看到结果，无需每次修改都重新 `wrangler deploy`。
 
 ---
 
